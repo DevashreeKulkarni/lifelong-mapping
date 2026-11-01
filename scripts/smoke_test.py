@@ -19,6 +19,7 @@ assert os.path.exists(SCENE), f"Scene not found: {SCENE} (run from the repo root
 backend = habitat_sim.SimulatorConfiguration()
 backend.scene_id = SCENE
 backend.enable_physics = habitat_sim.built_with_bullet
+backend.gpu_device_id = -1   # no CUDA: let Magnum pick the EGL device (AMD)
 
 def make_spec(uuid, stype):
     spec = habitat_sim.CameraSensorSpec()
