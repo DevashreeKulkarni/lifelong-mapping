@@ -1,0 +1,12 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lifelong"
+version = "0.1.0"
+description = "Lifelong mapping with stability-aware relocalisation and change detection"
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+where = ["src"]

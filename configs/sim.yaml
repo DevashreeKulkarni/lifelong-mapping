@@ -1,0 +1,31 @@
+# Simulator and session settings (component A)
+scene_dataset: data/replica_cad/replicaCAD.scene_dataset_config.json
+scene: apt_0
+gpu_device_id: -1          # -1 = don't ask for a CUDA device (AMD/Intel laptops). NVIDIA users may set 0.
+
+camera:
+  width: 640
+  height: 480
+  hfov_deg: 90
+  cam_height_m: 1.2
+  pitch_deg: -15            # tilted slightly down so floor-level objects are seen
+
+navmesh:
+  agent_radius: 0.3         # keeps the camera away from walls and furniture
+  agent_height: 1.5
+
+trajectory:
+  num_waypoints: 10         # spread over the apartment by farthest-point sampling
+  step_m: 0.15              # distance between frames while walking
+  max_yaw_step_deg: 15      # largest rotation between consecutive frames
+  spin_step_deg: 30         # 360 degree look-around at every waypoint
+  max_frames: 1500
+
+# All changes are relative to the base scene (S1). Each session gets its own trajectory seed.
+# remove: substrings of rigid object handles (see --list)
+# add: {template: substring of a template name, optional position: [x, z], optional yaw_deg}
+sessions:
+  S1:  {seed: 1, changes: {}}
+  S1b: {seed: 2, changes: {}}
+  S2:  {seed: 3, changes: {remove: [], add: []}}   # TODO fill in after --list
+  S3:  {seed: 4, changes: {remove: [], add: []}}   # TODO fill in after --list
