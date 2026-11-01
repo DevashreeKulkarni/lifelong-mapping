@@ -1,0 +1,245 @@
+Renderer: AMD Radeon 860M Graphics (radeonsi, krackan1, ACO, DRM 3.64, 7.0.0-38-generic) by AMD
+OpenGL version: 4.6 (Core Profile) Mesa 26.0.8-1ubuntu0.3
+Using optional features:
+    GL_ARB_vertex_array_object
+    GL_ARB_ES2_compatibility
+    GL_ARB_separate_shader_objects
+    GL_ARB_robustness
+    GL_ARB_texture_storage
+    GL_ARB_texture_view
+    GL_ARB_framebuffer_no_attachments
+    GL_ARB_invalidate_subdata
+    GL_ARB_texture_storage_multisample
+    GL_ARB_multi_bind
+    GL_ARB_direct_state_access
+    GL_ARB_get_texture_sub_image
+    GL_ARB_texture_filter_anisotropic
+    GL_KHR_debug
+    GL_KHR_parallel_shader_compile
+Using driver workarounds:
+    no-layout-qualifiers-on-old-glsl
+    mesa-implementation-color-read-format-dsa-explicit-binding
+    mesa-dsa-createquery-except-pipeline-stats
+    mesa-forward-compatible-line-width-range
+
+=== 113 rigid objects in apt_0 (largest first) ===
+handle                                        center x,y,z (m)         size x,y,z (m)
+frl_apartment_bike_01_:0000                    4.11,  0.50, -0.93      1.15, 1.05, 1.80
+frl_apartment_table_02_:0000                   0.92,  0.48,  2.38      1.51, 0.92, 1.40
+frl_apartment_beanbag_:0000                    3.80,  0.38,  1.56      1.51, 0.82, 1.53
+frl_apartment_beanbag_:0001                    3.89,  0.38,  3.15      1.44, 0.82, 1.45
+frl_apartment_sofa_:0000                       3.85,  0.41,  5.27      0.96, 0.80, 2.14
+frl_apartment_bike_02_:0000                   -0.53,  0.50, -0.98      0.75, 1.05, 1.70
+frl_apartment_table_01_:0000                   0.41,  0.39, -0.17      1.40, 0.74, 0.85
+frl_apartment_indoor_plant_02_:0001            0.73,  0.91,  4.47      0.68, 1.79, 0.72
+frl_apartment_indoor_plant_02_:0000            4.05,  0.91,  7.61      0.67, 1.79, 0.71
+frl_apartment_table_03_:0000                   1.99,  0.21,  5.82      1.39, 0.40, 1.29
+frl_apartment_wall_cabinet_02_:0000            0.55,  1.01,  5.41      0.38, 1.98, 0.94
+frl_apartment_chair_01_:0000                   1.97,  0.39,  7.54      0.83, 0.76, 0.74
+frl_apartment_tvstand_:0000                    3.15,  0.32,  7.68      1.52, 0.60, 0.50
+frl_apartment_chair_01_:0001                   1.16,  0.39,  7.59      0.80, 0.76, 0.71
+frl_apartment_wall_cabinet_01_:0000            4.17,  1.00,  3.95      0.40, 1.96, 0.50
+frl_apartment_indoor_plant_01_:0000            3.42,  1.93, -4.13      0.52, 1.49, 0.49
+frl_apartment_tv_screen_:0000                  2.61,  1.36,  7.90      1.79, 0.86, 0.22
+frl_apartment_chair_04_:0001                  -2.24,  0.44, -2.08      0.64, 0.86, 0.61
+frl_apartment_chair_04_:0000                  -2.21,  0.44,  3.85      0.53, 0.86, 0.49
+frl_apartment_lamp_01_:0000                    0.54,  0.74,  7.70      0.56, 0.62, 0.57
+frl_apartment_chair_05_:0001                   4.09,  0.46,  0.09      0.51, 0.90, 0.41
+frl_apartment_chair_05_:0000                   4.04,  0.46,  0.73      0.51, 0.90, 0.41
+frl_apartment_cushion_01_:0000                 2.03,  0.55,  7.44      0.64, 0.46, 0.62
+frl_apartment_rack_01_:0000                   -2.08,  0.33, -2.54      0.84, 0.63, 0.32
+frl_apartment_cloth_01_:0000                  -2.24,  1.15, -1.88      0.76, 1.01, 0.20
+frl_apartment_rug_01_:0000                     1.30, -0.00,  2.32      3.02, 0.02, 2.84
+frl_apartment_bin_02_:0000                    -2.22,  0.38, -0.47      0.56, 0.73, 0.33
+frl_apartment_rug_02_:0000                     2.48, -0.00,  5.64      2.79, 0.02, 2.51
+frl_apartment_table_04_:0000                   4.20,  0.26,  6.62      0.47, 0.49, 0.47
+frl_apartment_bin_03_:0000                     4.18,  0.32,  7.11      0.33, 0.61, 0.47
+frl_apartment_towel_:0000                      1.17,  0.50,  7.38      0.50, 0.25, 0.65
+frl_apartment_monitor_:0000                    0.44,  1.43, -0.55      0.69, 0.66, 0.17
+frl_apartment_umbrella_:0000                  -2.28,  0.49, -2.77      0.50, 1.01, 0.15
+frl_apartment_stool_02_:0000                   4.04,  0.22,  2.37      0.43, 0.41, 0.43
+frl_apartment_cloth_03_:0000                  -2.24,  1.26, -2.12      0.54, 0.79, 0.17
+frl_apartment_cushion_03_:0000                 3.79,  0.52,  4.77      0.52, 0.26, 0.53
+frl_apartment_stool_02_:0001                   0.56,  0.22,  7.78      0.40, 0.41, 0.40
+frl_apartment_kitchen_utensil_05_:0000         0.98,  0.65,  2.65      0.73, 0.14, 0.65
+frl_apartment_cloth_02_:0000                  -2.25,  1.04, -2.34      0.55, 1.24, 0.09
+frl_apartment_bin_01_:0000                    -2.28,  0.31, -0.74      0.37, 0.62, 0.27
+frl_apartment_cushion_03_:0002                 3.76,  0.52,  5.84      0.48, 0.26, 0.46
+frl_apartment_monitor_stand_:0000              0.44,  1.38, -0.62      0.58, 0.74, 0.13
+frl_apartment_cushion_03_:0001                 3.74,  0.52,  5.29      0.46, 0.27, 0.43
+frl_apartment_handbag_:0000                   -2.34,  1.94, -2.07      0.28, 0.45, 0.36
+frl_apartment_basket_:0000                    -2.00,  1.11,  0.06      0.36, 0.31, 0.38
+frl_apartment_picture_02_:0000                -2.42,  1.53, -1.55      0.18, 0.50, 0.40
+frl_apartment_kitchen_utensil_01_:0000         1.06,  0.33,  2.68      0.45, 0.16, 0.43
+frl_apartment_small_appliance_01_:0000        -2.19,  1.13,  1.13      0.38, 0.36, 0.22
+frl_apartment_lamp_02_:0000                    0.65,  1.12,  2.18      0.24, 0.35, 0.23
+frl_apartment_lamp_02_:0001                    1.14,  1.12,  2.58      0.24, 0.35, 0.23
+frl_apartment_box_:0000                        4.18,  1.76,  3.96      0.27, 0.18, 0.35
+frl_apartment_box_:0001                        0.54,  0.91,  5.65      0.34, 0.17, 0.27
+frl_apartment_small_appliance_02_:0000        -2.30,  1.10, -0.00      0.29, 0.30, 0.18
+frl_apartment_bowl_07_:0000                    0.52,  0.65,  2.30      0.33, 0.13, 0.33
+frl_apartment_shoebox_01_:0000                -2.30,  1.36, -1.08      0.30, 0.15, 0.30
+frl_apartment_shoe_04_:0000                   -1.86,  0.18, -2.54      0.28, 0.16, 0.30
+frl_apartment_shoe_01_:0000                   -1.82,  0.38, -2.54      0.27, 0.13, 0.34
+frl_apartment_plate_02_:0000                  -2.08,  0.99,  2.25      0.38, 0.08, 0.36
+frl_apartment_shoe_02_:0000                   -2.09,  0.38, -2.55      0.26, 0.13, 0.33
+frl_apartment_picture_01_:0000                -0.37,  1.38, -2.98      0.05, 0.55, 0.43
+frl_apartment_mat_:0000                       -1.55,  0.00,  1.53      0.59, 0.02, 0.94
+frl_apartment_picture_03_:0000                -2.23,  1.05,  0.40      0.29, 0.21, 0.15
+frl_apartment_choppingboard_02_:0001          -2.46,  1.08,  0.32      0.10, 0.26, 0.35
+frl_apartment_shoe_03_:0000                   -2.33,  0.36, -2.51      0.24, 0.12, 0.29
+frl_apartment_pan_01_:0000                     0.51,  0.29,  2.36      0.18, 0.11, 0.32
+frl_apartment_kitchen_utensil_04_:0000        -2.38,  1.00,  0.74      0.20, 0.10, 0.32
+frl_apartment_book_01_:0003                    0.54,  0.59,  5.30      0.21, 0.10, 0.22
+frl_apartment_tv_object_:0000                  3.58,  0.66,  7.66      0.29, 0.07, 0.24
+frl_apartment_knifeblock_:0000                -2.35,  1.10,  0.33      0.10, 0.30, 0.15
+frl_apartment_sponge_dish_:0000               -2.37,  1.01,  2.04      0.19, 0.11, 0.19
+frl_apartment_book_06_:0000                    0.58,  1.45,  5.39      0.19, 0.08, 0.27
+frl_apartment_book_06_:0001                    0.58,  0.32,  5.09      0.19, 0.27, 0.08
+frl_apartment_kitchen_utensil_08_:0000        -2.19,  1.03,  0.31      0.16, 0.15, 0.16
+frl_apartment_book_02_:0001                    0.53,  0.57,  5.15      0.26, 0.06, 0.24
+frl_apartment_plate_01_:0000                  -2.03,  0.96,  2.63      0.34, 0.03, 0.35
+frl_apartment_cup_03_:0000                    -2.03,  1.00,  2.65      0.17, 0.09, 0.20
+frl_apartment_clock_:0000                      4.17,  0.61,  3.95      0.07, 0.17, 0.26
+frl_apartment_camera_02_:0000                  0.46,  1.79, -0.59      0.19, 0.14, 0.11
+frl_apartment_book_05_:0000                    0.58,  1.46,  5.60      0.17, 0.10, 0.17
+frl_apartment_choppingboard_02_:0000           1.05,  0.24,  2.68      0.45, 0.01, 0.43
+frl_apartment_book_01_:0004                    4.20,  1.42,  3.86      0.15, 0.09, 0.18
+frl_apartment_kitchen_utensil_09_:0000        -2.24,  1.05,  0.20      0.10, 0.20, 0.10
+frl_apartment_bowl_06_:0000                   -2.02,  0.99,  1.96      0.16, 0.07, 0.16
+frl_apartment_setupbox_:0000                   0.44,  1.05, -0.57      0.17, 0.07, 0.15
+frl_apartment_book_03_:0002                    0.49,  1.19,  5.72      0.11, 0.12, 0.14
+frl_apartment_cup_01_:0000                    -2.24,  0.99,  2.57      0.14, 0.08, 0.16
+frl_apartment_cup_02_:0000                    -2.21,  1.00,  2.03      0.12, 0.10, 0.14
+frl_apartment_book_02_:0000                    0.53,  1.24,  5.22      0.13, 0.22, 0.06
+frl_apartment_kitchen_utensil_02_:0000        -2.39,  1.04,  1.92      0.09, 0.18, 0.10
+frl_apartment_book_04_:0000                    0.49,  1.18,  5.74      0.11, 0.12, 0.12
+frl_apartment_picture_04_:0000                 0.60,  1.23,  5.39      0.04, 0.21, 0.17
+frl_apartment_kitchen_utensil_06_:0000        -2.38,  1.01,  0.52      0.10, 0.12, 0.10
+frl_apartment_book_01_:0005                    4.20,  1.42,  4.01      0.15, 0.03, 0.18
+frl_apartment_book_01_:0006                    4.20,  1.39,  4.01      0.15, 0.03, 0.18
+frl_apartment_book_01_:0000                    0.55,  1.22,  5.07      0.15, 0.18, 0.03
+frl_apartment_book_01_:0001                    0.54,  1.22,  5.04      0.15, 0.18, 0.03
+frl_apartment_book_01_:0002                    0.55,  1.22,  5.11      0.15, 0.18, 0.03
+frl_apartment_book_05_:0002                    0.44,  0.55,  5.58      0.18, 0.02, 0.17
+frl_apartment_book_05_:0001                    0.52,  1.21,  5.17      0.17, 0.17, 0.02
+frl_apartment_book_04_:0002                    0.53,  0.20,  5.51      0.19, 0.02, 0.17
+frl_apartment_book_03_:0000                    0.55,  1.21,  5.14      0.11, 0.17, 0.02
+frl_apartment_kitchen_utensil_03_:0005        -2.38,  1.05,  0.76      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0006        -2.38,  1.05,  0.71      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0007        -2.38,  1.05,  0.65      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0000        -2.44,  1.08,  0.82      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0002        -2.44,  1.08,  0.72      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0004        -2.38,  1.05,  0.82      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0003        -2.44,  1.08,  0.66      0.05, 0.11, 0.05
+frl_apartment_kitchen_utensil_03_:0001        -2.44,  1.08,  0.77      0.05, 0.11, 0.05
+frl_apartment_book_03_:0001                    0.55,  0.21,  5.57      0.11, 0.02, 0.17
+frl_apartment_book_04_:0001                    0.48,  0.20,  5.68      0.11, 0.02, 0.15
+frl_apartment_remote-control_01_:0000          2.97,  0.63,  7.61      0.10, 0.01, 0.18
+frl_apartment_remote-control_01_:0001          2.82,  0.63,  7.66      0.05, 0.01, 0.18
+
+=== 104 object templates you can add ===
+capsule3DSolid_hemiRings_4_cylRings_1_segments_12_halfLen_0
+capsule3DWireframe_hemiRings_8_cylRings_1_segments_16_halfLen_1
+coneSolid_segments_12_halfLen_1
+coneWireframe_segments_32_halfLen_1
+cubeSolid
+cubeWireframe
+cylinderSolid_rings_1_segments_12_halfLen_1_useTexCoords_false_useTangents_false_capEnds_true
+cylinderWireframe_rings_1_segments_32_halfLen_1
+frl_apartment_basket
+frl_apartment_beanbag
+frl_apartment_bike_01
+frl_apartment_bike_02
+frl_apartment_bin_01
+frl_apartment_bin_02
+frl_apartment_bin_03
+frl_apartment_book_01
+frl_apartment_book_02
+frl_apartment_book_03
+frl_apartment_book_04
+frl_apartment_book_05
+frl_apartment_book_06
+frl_apartment_bowl_01
+frl_apartment_bowl_02
+frl_apartment_bowl_03
+frl_apartment_bowl_06
+frl_apartment_bowl_07
+frl_apartment_box
+frl_apartment_cabinet
+frl_apartment_camera_02
+frl_apartment_chair_01
+frl_apartment_chair_04
+frl_apartment_chair_05
+frl_apartment_choppingboard_02
+frl_apartment_clock
+frl_apartment_cloth_01
+frl_apartment_cloth_02
+frl_apartment_cloth_03
+frl_apartment_cloth_04
+frl_apartment_clothes_hanger_01
+frl_apartment_clothes_hanger_02
+frl_apartment_cup_01
+frl_apartment_cup_02
+frl_apartment_cup_03
+frl_apartment_cup_05
+frl_apartment_cushion_01
+frl_apartment_cushion_03
+frl_apartment_handbag
+frl_apartment_indoor_plant_01
+frl_apartment_indoor_plant_02
+frl_apartment_kitchen_utensil_01
+frl_apartment_kitchen_utensil_02
+frl_apartment_kitchen_utensil_03
+frl_apartment_kitchen_utensil_04
+frl_apartment_kitchen_utensil_05
+frl_apartment_kitchen_utensil_06
+frl_apartment_kitchen_utensil_08
+frl_apartment_kitchen_utensil_09
+frl_apartment_knifeblock
+frl_apartment_lamp_01
+frl_apartment_lamp_02
+frl_apartment_mat
+frl_apartment_monitor
+frl_apartment_monitor_stand
+frl_apartment_pan_01
+frl_apartment_picture_01
+frl_apartment_picture_02
+frl_apartment_picture_03
+frl_apartment_picture_04
+frl_apartment_plate_01
+frl_apartment_plate_02
+frl_apartment_rack_01
+frl_apartment_refrigerator
+frl_apartment_remote-control_01
+frl_apartment_rug_01
+frl_apartment_rug_02
+frl_apartment_setupbox
+frl_apartment_shoe_01
+frl_apartment_shoe_02
+frl_apartment_shoe_03
+frl_apartment_shoe_04
+frl_apartment_shoebox_01
+frl_apartment_small_appliance_01
+frl_apartment_small_appliance_02
+frl_apartment_sofa
+frl_apartment_sponge_dish
+frl_apartment_stool_02
+frl_apartment_table_01
+frl_apartment_table_02
+frl_apartment_table_03
+frl_apartment_table_04
+frl_apartment_towel
+frl_apartment_tv_object
+frl_apartment_tv_screen
+frl_apartment_tvstand
+frl_apartment_umbrella
+frl_apartment_vase_01
+frl_apartment_vase_02
+frl_apartment_wall_cabinet_01
+frl_apartment_wall_cabinet_02
+frl_apartment_wall_cabinet_03
+icosphereSolid_subdivs_1
+icosphereWireframe_subdivs_1
+uvSphereSolid_rings_8_segments_16_useTexCoords_false_useTangents_false
+uvSphereWireframe_rings_16_segments_32

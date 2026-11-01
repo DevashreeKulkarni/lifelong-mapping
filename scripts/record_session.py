@@ -98,6 +98,7 @@ def record(cfg, name, out_root, overwrite):
     t0 = time.time()
     sim = henv.make_sim(cfg)
     henv.set_all_static(sim)
+    henv.recompute_navmesh(sim, cfg)  # navmesh with furniture, used to place added objects
     gt = apply_changes(sim, scfg.get("changes"), seed)
     henv.recompute_navmesh(sim, cfg)
     frames = generate(sim.pathfinder, cfg["trajectory"], seed)

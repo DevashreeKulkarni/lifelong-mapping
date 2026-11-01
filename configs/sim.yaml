@@ -27,5 +27,18 @@ trajectory:
 sessions:
   S1:  {seed: 1, changes: {}}
   S1b: {seed: 2, changes: {}}
-  S2:  {seed: 3, changes: {remove: [], add: []}}   # TODO fill in after --list
-  S3:  {seed: 4, changes: {remove: [], add: []}}   # TODO fill in after --list
+  S2:
+    seed: 3
+    changes:
+      remove: [frl_apartment_table_03_:0000]                 # coffee table, large
+      add:
+        - {template: frl_apartment_indoor_plant_02}          # large, 1.8 m tall
+        - {template: frl_apartment_chair_05}                 # medium
+        - {template: frl_apartment_bin_03}                   # small
+  S3:
+    seed: 4
+    changes:
+      remove: [frl_apartment_beanbag_:0001, frl_apartment_chair_04_:0000]
+      add:
+        - {template: frl_apartment_chair_01}                 # medium
+        - {template: frl_apartment_table_04}                 # small side table
