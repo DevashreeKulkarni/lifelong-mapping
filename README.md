@@ -27,6 +27,7 @@ results/            Tables and figures (not in git, except results/figures/)
 habitat-sim is installed from conda (prebuilt); everything else with uv inside the same env.
 
 ```bash
+sudo apt install -y libopengl0 libgl1 libegl1 libglx-mesa0   # needed by habitat-sim on Ubuntu
 conda env create -f environment.yml
 conda activate lifelong
 uv pip install --python "$(which python)" -r requirements.txt
