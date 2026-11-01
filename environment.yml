@@ -1,0 +1,9 @@
+name: lifelong
+channels:
+  - conda-forge
+  - aihabitat
+dependencies:
+  - python=3.10
+  - habitat-sim
+  - withbullet
+  - uv

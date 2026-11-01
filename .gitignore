@@ -1,0 +1,31 @@
+# Data and outputs (large, shared outside git)
+data/
+sessions/
+results/*
+!results/figures/
+*.npy
+*.npz
+*.ply
+*.pcd
+*.bag
+*.db
+*.pth
+*.pt
+*.ckpt
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+
+# Tools and editors
+.ipynb_checkpoints/
+.vscode/
+.idea/
+.DS_Store
+
+# Smoke test outputs
+smoke_*.png
