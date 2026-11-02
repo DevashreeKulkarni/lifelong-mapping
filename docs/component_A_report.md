@@ -1,6 +1,8 @@
 # Component A report: simulator, sessions and ground truth
 
-Status as of 2 Nov 2026, 03:20. Owner: Devashree. All four mid-submission sessions are recorded and pass the checks.
+Status as of 2 Nov 2026, 11:00. Owner: Devashree. Component A is complete: all four mid-submission sessions are recorded, pass the checks, and are shared with the team.
+
+Against the TA's mid requirements, component A covers **the simulator itself** and **a recorded ground-truth trajectory** (per session, `poses.npy` and `trajectory_tum.txt`).
 
 ## 1. Environment
 
@@ -52,8 +54,10 @@ All sessions share one world frame (Habitat world, y up), so no alignment step i
 |---|---|---|---|---|
 | S1 | 1 | Reference map | 510 | none |
 | S1b | 2 | Control: nothing changed, different path | 470 | none |
-| S2 | 3 | Changed | see `meta.json` | remove 1, add 3 |
-| S3 | 4 | Changed, different set | see `meta.json` | remove 2, add 2 |
+| S2 | 3 | Changed | 523 | remove 1, add 3 |
+| S3 | 4 | Changed, different set | 532 | remove 2, add 2 |
+
+Total: 2,035 frames.
 
 ### S2 changes
 
@@ -89,8 +93,8 @@ Results:
 
 | Session | Result | Points in GT boxes |
 |---|---|---|
-| S1 | ALL CHECKS PASSED | n/a |
-| S1b | ALL CHECKS PASSED | n/a |
+| S1 | ALL CHECKS PASSED (overlap error 0.12 cm; 469,845 fused points) | n/a |
+| S1b | ALL CHECKS PASSED (418,872 fused points) | n/a |
 | S2 | ALL CHECKS PASSED | table_03 removed: 0 here, 1,580 in S1; plant 2,012; chair_05 1,337; bin_03 1,320 |
 | S3 | ALL CHECKS PASSED | beanbag removed: **8,208 here**, 6,308 in S1; chair_04 removed: 0 here, 411 in S1; chair_01 319; table_04 526 |
 
@@ -104,7 +108,17 @@ Every added object was seen in its session, and every removed object was seen in
 - **Change boxes ignore their bottom 3 cm in the check**, so floor points under an object are not counted.
 - **Ground-truth poses are exact** (from the simulator), so for the mid, localisation errors are measured against these directly.
 
-## 7. Session folder contract
+## 7. Figures
+
+| File | What it shows | Made by |
+|---|---|---|
+| `sessions/<name>/topdown.png` | Camera path and GT change boxes on the navmesh | `record_session.py` |
+| `results/figures/topdown_S2.png`, `topdown_S3.png` | Copies of the above for the slides | manual copy |
+| `results/figures/cloud_S1_S2_S3.png` | Fused clouds top-down in real colours, floor removed, green = added, red = removed | `python scripts/plot_cloud.py S1 S2 S3` |
+
+Interactive 3D viewers do not work on this laptop: Ubuntu's Wayland display breaks Open3D's window (`Failed to initialize GLEW`) and MeshLab (blank window). Workarounds, if needed: `env -u WAYLAND_DISPLAY python scripts/check_session.py sessions/S1 --view` or `QT_QPA_PLATFORM=xcb meshlab sessions/S1/check_cloud.ply`. Figures are therefore saved as images.
+
+## 8. Session folder contract
 
 ```
 sessions/<name>/
@@ -119,7 +133,7 @@ sessions/<name>/
   check_cloud.ply           coarse fused cloud written by check_session.py
 ```
 
-## 8. Reproduce
+## 9. Reproduce
 
 ```bash
 conda activate lifelong
@@ -129,9 +143,12 @@ for s in S2 S3; do python scripts/check_session.py sessions/$s --ref sessions/S1
 ```
 
 Recording speed on this laptop: about 6 to 7 frames per second (S1: 510 frames in 81 s).
+When piping script output (for example `| grep`), run Python with `-u`, otherwise progress lines are held back until the end.
 
-## 9. Hand-off
+## 10. Hand-off
 
-- Sessions shared as `sessions_v1.tar.gz` on the team drive.
+- Repo: `DevashreeKulkarni/lifelong-mapping` (private). Collaborators invited: `P-V-Abhinav`, `Rimanu204`.
+- Sessions shared as GitHub release `sessions-v1` (not in git), in two files: `sessions_S1_S2.tar.gz` (218 MB) and `sessions_S1b_S3.tar.gz`.
+- Teammates follow `docs/getting_sessions.md` to download and check them; it needs no Habitat or conda.
 - **B (localisation):** build the keyframe database from S1 (`rgb/`, `poses.npy`); query with S1b, S2 and S3. Ground-truth poses for scoring are in each `poses.npy`.
 - **C (mapping and change detection):** fuse each session with `depth/`, `poses.npy`, `intrinsics.json`; score S1 vs S1b (false alarms), S1 vs S2 and S1 vs S3 against `gt_changes.json`.
