@@ -48,7 +48,7 @@ for f in sessions_*.tar.gz; do tar -xzf "$f"; done
 ls sessions
 ```
 
-You should see `S1  S1b  S2  S3`. The `.tar.gz` files can be deleted afterwards (`rm sessions_*.tar.gz`). Never commit them or the `sessions/` folder; `.gitignore` already blocks both.
+You should see `S1  S1b  S2  S3`. If you downloaded the sessions before 4 Nov, download `sessions_S1b_S3.tar.gz` again: S3 was re-recorded (it should have 623 frames). The `.tar.gz` files can be deleted afterwards (`rm sessions_*.tar.gz`). Never commit them or the `sessions/` folder; `.gitignore` already blocks both.
 
 No `gh`? Open the repo page on GitHub, click **Releases** on the right, download both `.tar.gz` files into the repo folder, then run the `for` line above.
 
@@ -63,15 +63,19 @@ Each takes 10 to 20 seconds. **Every session must end with `ALL CHECKS PASSED`.*
 
 | Session | Line to look for | Expected |
 |---|---|---|
-| S1 | `fused cloud:` | 469845 points |
-| S1b | `fused cloud:` | 418872 points |
+| S1 | `frames:` / `fused cloud:` | 510 / 469845 points |
+| S1b | `frames:` / `fused cloud:` | 470 / 418872 points |
+| S2 | `frames:` | 523 |
 | S2 | removed `table_03`, points in box here / in ref | 0 / 1580 |
 | S2 | added `indoor_plant_02`, `chair_05`, `bin_03` | 2012, 1337, 1320 |
-| S3 | removed `chair_04`, points in box here / in ref | 0 / 411 |
-| S3 | added `chair_01`, `table_04` | 319, 526 |
-| S3 | removed `beanbag`, points in box here | 8208 (expected, see note) |
+| S3 | `frames:` | 623 |
+| S3 | removed `chair_04`, points in box here / in ref | 5 / 411 |
+| S3 | added `chair_01`, `table_04` | 5281, 972 |
+| S3 | removed `beanbag`, points in box here | 5777 (expected, see note) |
 
 Note: the S3 beanbag box still holds points after removal because the box overlaps a cabinet, a stool and the wall. That is known and documented in `docs/component_A_report.md`, section 6.
+
+The `frames:` line is near the top of the output, so run without `| tail` if you want to see it.
 
 ## 6. Look at it
 
@@ -112,9 +116,13 @@ depth_m = np.asarray(Image.open(f"{s}/depth/000000.png")).astype(np.float32) / 1
 
 For Open3D TSDF integration, pass `np.linalg.inv(poses[i])` as the extrinsic (Open3D wants world-to-camera) and `depth_scale=1000.0`.
 
-## 8. Which sessions you need
+## 8. Run the pipeline
 
-- **Localisation (B):** keyframe database from S1; queries from S1b, S2 and S3. Frame 0 of each session starts a 360° look-around, good for cold-start queries.
-- **Mapping and change detection (C):** S1 as the reference map; S1 vs S1b for false alarms (nothing changed); S1 vs S2 and S1 vs S3 against `gt_changes.json`.
+The localisation stage also needs PyTorch, SALAD and LightGlue in the same venv:
 
-Full details: `docs/component_A_report.md`.
+```bash
+uv pip install -r requirements-loc.txt
+python scripts/run_all.py            # check, TSDF maps, change detection, localisation, report (~10 min on CPU)
+```
+
+The first run downloads about 700 MB of model weights. Results land in `results/REPORT.md`; see `docs/RESULTS.md` for the committed copy and `docs/change_detection.md`, `docs/localisation.md` for how each part works.

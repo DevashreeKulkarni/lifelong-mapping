@@ -1,0 +1,11 @@
+# Extra packages for localisation (scripts/localise.py), on top of requirements.txt.
+# CPU-only PyTorch (no NVIDIA GPU needed); install with: uv pip install -r requirements-loc.txt
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch
+torchvision
+# needed by SALAD's torch.hub loader
+pytorch-lightning
+pytorch-metric-learning
+faiss-cpu
+prettytable
+lightglue @ git+https://github.com/cvg/LightGlue

@@ -1,6 +1,6 @@
 # Component A report: simulator, sessions and ground truth
 
-Status as of 2 Nov 2026, 11:00. Owner: Devashree. Component A is complete: all four mid-submission sessions are recorded, pass the checks, and are shared with the team.
+Status as of 4 Nov 2026. Owner: Devashree. Component A is complete: all four mid-submission sessions are recorded, pass the checks, and are shared with the team.
 
 Against the TA's mid requirements, component A covers **the simulator itself** and **a recorded ground-truth trajectory** (per session, `poses.npy` and `trajectory_tum.txt`).
 
@@ -55,9 +55,9 @@ All sessions share one world frame (Habitat world, y up), so no alignment step i
 | S1 | 1 | Reference map | 510 | none |
 | S1b | 2 | Control: nothing changed, different path | 470 | none |
 | S2 | 3 | Changed | 523 | remove 1, add 3 |
-| S3 | 4 | Changed, different set | 532 | remove 2, add 2 |
+| S3 | 4 | Changed, different set | 623 | remove 2, add 2 |
 
-Total: 2,035 frames.
+Total: 2,126 frames. (S3 was re-recorded on 4 Nov after a placement bug; see section 6.)
 
 ### S2 changes
 
@@ -74,7 +74,7 @@ Total: 2,035 frames.
 |---|---|---|---|
 | removed | `frl_apartment_beanbag_:0001` (1.44 × 0.82 × 1.45 m) | large | **Cluttered corner, see section 6** |
 | removed | `frl_apartment_chair_04_:0000` | medium | Open floor |
-| added | `frl_apartment_chair_01_:0002` | medium | Random free floor spot, seed 4 |
+| added | `frl_apartment_chair_01_:0002` | medium | Random free floor spot, seed 4 (x 2.58, z 1.19) |
 | added | `frl_apartment_table_04_:0001` | small | Random free floor spot |
 
 Exact boxes are in each session's `gt_changes.json`; positions are drawn on `topdown.png` (green added, red removed).
@@ -96,14 +96,14 @@ Results:
 | S1 | ALL CHECKS PASSED (overlap error 0.12 cm; 469,845 fused points) | n/a |
 | S1b | ALL CHECKS PASSED (418,872 fused points) | n/a |
 | S2 | ALL CHECKS PASSED | table_03 removed: 0 here, 1,580 in S1; plant 2,012; chair_05 1,337; bin_03 1,320 |
-| S3 | ALL CHECKS PASSED | beanbag removed: **8,208 here**, 6,308 in S1; chair_04 removed: 0 here, 411 in S1; chair_01 319; table_04 526 |
+| S3 | ALL CHECKS PASSED | beanbag removed: **5,777 here**, 6,308 in S1; chair_04 removed: 5 here, 411 in S1; chair_01 5,281; table_04 972 |
 
 Every added object was seen in its session, and every removed object was seen in S1.
 
 ## 6. Known issues and decisions
 
-- **S3 beanbag box overlaps neighbours.** Its bounding box (1.44 × 1.45 m) also contains the bottom of `wall_cabinet_01`, part of `stool_02` and likely the wall. After removal those surfaces are more visible, so the box holds more points than before (8,208 vs 6,308). Kept on purpose as a realistic case: furniture removed from a cluttered corner. A detector cluster near there could match the box while belonging to a neighbour, so read the S3 removal score with this in mind. Alternative if it causes trouble: swap it for `frl_apartment_chair_05_:0001` in open floor and re-record S3 (about 2 minutes).
-- **chair_01 in S3 is only lightly observed** (319 points in its box, the lowest of all added objects). It is still detectable, but it is the most likely miss for recall.
+- **S3 beanbag box overlaps neighbours.** Its bounding box (1.44 × 1.45 m) also contains the bottom of `wall_cabinet_01`, part of `stool_02` and likely the wall. After removal those surfaces are more visible, so the box still holds many points after removal (5,777 vs 6,308 before). Kept on purpose as a realistic case: furniture removed from a cluttered corner. A detector cluster near there could match the box while belonging to a neighbour, so read the S3 removal score with this in mind. Alternative if it causes trouble: swap it for `frl_apartment_chair_05_:0001` in open floor and re-record S3 (about 2 minutes).
+- **Fixed bug (4 Nov): added objects could land on top of tall furniture.** With furniture in the navmesh, Habitat also treats flat furniture tops as navigable, and the first S3 placed `chair_01` on kitchen units about 2.1 m up, where the 1.2 m camera never saw it (319 points, 0 in the TSDF), so change detection could not find it. `scene_changes.py` now estimates the floor height and only places added objects within 15 cm of it, and prints each placement. S3 was re-recorded (now 623 frames; chair_01 has 5,281 points). S2 was unaffected (all its objects were already on the floor).
 - **Bounding boxes are axis-aligned** in the world frame. Rotated objects get a looser box than their footprint.
 - **Change boxes ignore their bottom 3 cm in the check**, so floor points under an object are not counted.
 - **Ground-truth poses are exact** (from the simulator), so for the mid, localisation errors are measured against these directly.
