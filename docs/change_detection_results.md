@@ -4,7 +4,7 @@
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | S1 vs S1b (control) | 0 | - | 0 (false alarms) | 0 | - | - | - | - | - | - | - |
 | S1 vs S2 | 4 | 4 | 0 | 4 | 4 | 1.00 | 1.00 | 1.00 | 1/1 | 1/1 | 2/2 |
-| S1 vs S3 | 3 | 3 | 0 | 4 | 3 | 1.00 | 0.75 | 0.86 | 1/1 | 1/2 | 1/1 |
+| S1 vs S3 | 4 | 4 | 0 | 4 | 4 | 1.00 | 1.00 | 1.00 | 1/1 | 2/2 | 1/1 |
 
 A detection is correct if its type matches and its centroid lies inside a ground-truth box grown by 10 cm. Size = largest side of the GT box: small < 0.7 m, medium 0.7-1.2 m, large > 1.2 m. Simulation has no sensor noise, so these numbers are an upper bound.
 

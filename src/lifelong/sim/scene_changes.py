@@ -62,6 +62,13 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
         gt.append(_entry(hits[0], "removed", lo, hi))
         rom.remove_object_by_handle(hits[0])
 
+    # With furniture in the navmesh, flat tops of tall furniture are also "navigable". Added objects must
+    # stand on the floor, so estimate the floor height (most navigable area is floor) and reject other levels.
+    ys = np.array([pf.get_random_navigable_point()[1] for _ in range(500)], dtype=np.float64)
+    ys = ys[np.isfinite(ys)]
+    floor_level = float(np.median(ys))
+    pf.seed(seed + 1000)  # restart the sequence so placements stay reproducible for a given seed
+
     placed: list[np.ndarray] = []
     for spec in changes.get("add") or []:
         tmpl = _find_template(otm, spec["template"])
@@ -75,11 +82,13 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
         for attempt in range(200):
             if "position" in spec:
                 x, z = spec["position"]
-                p = np.asarray(pf.snap_point(np.array([x, 0.0, z], dtype=np.float32)), dtype=np.float64)
-                if not np.all(np.isfinite(p)):
-                    raise ValueError(f"position {spec['position']} is not near the navmesh")
+                p = np.asarray(pf.snap_point(np.array([x, floor_level, z], dtype=np.float32)), dtype=np.float64)
+                if not np.all(np.isfinite(p)) or abs(p[1] - floor_level) > 0.15:
+                    raise ValueError(f"position {spec['position']} is not on the floor navmesh")
             else:
                 p = np.asarray(pf.get_random_navigable_point(), dtype=np.float64)
+                if not np.all(np.isfinite(p)) or abs(p[1] - floor_level) > 0.15:
+                    continue  # on top of furniture, not the floor
                 if any(np.linalg.norm((p - q)[[0, 2]]) < 1.0 for q in placed):
                     continue
             floor_y = p[1]
@@ -94,6 +103,8 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
 
         obj.motion_type = MotionType.STATIC
         placed.append(p)
+        print(f"[changes] added {os.path.basename(tmpl).split('.')[0]} at x={p[0]:.2f} z={p[2]:.2f}, "
+              f"bottom y={lo[1]:.2f} (floor {floor_level:.2f})")
         gt.append(_entry(obj.handle, "added", lo, hi, template=os.path.basename(tmpl)))
 
     return gt
