@@ -1,0 +1,30 @@
+# Change detection settings (component C). Tune on S2 only, then freeze and report S3.
+
+# Surfaces
+surface: tsdf            # tsdf (uses src/lifelong/mapping/tsdf.py) or points (raw depth, for tests)
+voxel_size: 0.02         # m
+depth_max: 6.0           # m (simulation)
+weight_threshold: 3.0    # a voxel must be observed at least this many times to count as surface
+tsdf_every: 2            # fuse every k-th frame into the TSDF
+block_count: 10000       # initial TSDF hash table size; it grows automatically (each 10k blocks ~ 0.8 GB)
+
+# Visibility test (per surface point, against the other session's depth frames)
+vis_every: 2             # use every k-th frame of the other session
+free_margin: 0.04        # m: other camera's depth must be this far behind the point to count as "seen through"
+occ_tol: 0.03            # m: |depth - point| below this counts as "still there"
+min_free: 3              # at least this many see-through frames
+min_ratio: 0.8           # and see-through in at least this share of frames that saw anything there
+
+# Self-consistency filter on each session's TSDF surface (removes TSDF artefacts before comparing)
+self_filter: true
+self_min_occ: 2          # own session saw the point on a surface in at least this many frames
+self_max_free_ratio: 0.1 # and saw through it in less than this share of frames that saw anything there
+
+# Clustering
+cluster_voxel: 0.05      # m: grid for connected components
+dilate: 1                # grid cells of dilation before labelling (bridges gaps up to ~2 cells)
+min_cluster_points: 150  # drop smaller clusters (noise)
+min_cluster_extent: 0.10 # m: drop clusters whose largest side is smaller than this
+
+# Scoring
+match_margin: 0.10       # m: centroid must lie inside the GT box grown by this

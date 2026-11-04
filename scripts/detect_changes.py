@@ -1,0 +1,169 @@
+"""Detect added and removed objects between a reference session and later sessions, and score them.
+
+  python scripts/detect_changes.py --ref S1 --query S1b S2 S3
+  python scripts/detect_changes.py --ref S1 --query S2 --set min_ratio=0.7 --set min_cluster_points=100   # tuning
+
+Outputs (results/change/):
+  changes_<query>.json     detected clusters (type, centroid, bbox, points, matched GT object)
+  metrics.md               precision / recall / F1, recall by size, false alarms on the no-change control
+  results/figures/change_<query>.png   top-down overlay: reference map, added (green), removed (red), GT boxes
+Surfaces are cached in results/change/cache/ (delete it after changing voxel_size, depth_max or tsdf_every).
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import time
+
+import numpy as np
+import yaml
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+from lifelong.change.detect import (  # noqa: E402
+    changed_mask, cluster, confirmed_surface, describe, metrics, size_class, visibility_votes)
+
+OUT = os.path.join("results", "change")
+
+
+def parse_set(items):
+    out = {}
+    for s in items or []:
+        k, v = s.split("=", 1)
+        out[k] = yaml.safe_load(v)
+    return out
+
+
+def detect(ref, qry, cfg, cache):
+    t0 = time.time()
+    p_ref, c_ref, n_ref_raw = confirmed_surface(ref, cfg, cache)
+    p_qry, _, n_qry_raw = confirmed_surface(qry, cfg, cache)
+    t1 = time.time()
+    f_r, o_r = visibility_votes(p_ref, qry, cfg)     # reference points seen through by the query -> removed
+    f_q, o_q = visibility_votes(p_qry, ref, cfg)     # query points seen through by the reference -> added
+    removed = changed_mask(f_r, o_r, cfg)
+    added = changed_mask(f_q, o_q, cfg)
+    t2 = time.time()
+    clusters = []
+    for kind, pts, m in (("removed", p_ref, removed), ("added", p_qry, added)):
+        sub = pts[m]
+        for idx in cluster(sub, cfg):
+            clusters.append(describe(sub, idx, kind))
+    info = {"ref_points": len(p_ref), "query_points": len(p_qry), "ref_points_raw": n_ref_raw,
+            "query_points_raw": n_qry_raw, "removed_points": int(removed.sum()),
+            "added_points": int(added.sum()), "t_surface": t1 - t0, "t_visibility": t2 - t1,
+            "t_total": time.time() - t0}
+    return clusters, (p_ref, c_ref), (p_ref[removed], p_qry[added]), info
+
+
+def overlay(path, ref_map, changed, clusters, gts, title):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
+
+    P, C = ref_map
+    floor = float(np.percentile(P[:, 1], 5))
+    m = (P[:, 1] > floor + 0.05) & (P[:, 1] < floor + 1.5)
+    fig, ax = plt.subplots(figsize=(8, 9))
+    ax.set_facecolor("#1b1b1b")
+    o = np.argsort(P[m, 1])
+    ax.scatter(P[m][o, 0], P[m][o, 2], c=C[m][o] / 255.0, s=0.6, marker="s", linewidths=0, alpha=0.45)
+    rem, add = changed
+    for pts, col in ((rem, "#ff3b30"), (add, "#30d158")):
+        if len(pts):
+            ax.scatter(pts[:, 0], pts[:, 2], c=col, s=1.2, marker="s", linewidths=0)
+    for g in gts:
+        col = "#30d158" if g["type"] == "added" else "#ff3b30"
+        lo, hi = g["bbox_min"], g["bbox_max"]
+        ax.add_patch(Rectangle((lo[0], lo[2]), hi[0] - lo[0], hi[2] - lo[2], fill=False, ec=col, lw=1.5, ls="--"))
+        ax.text(lo[0], lo[2] - 0.06, g["object"].replace("frl_apartment_", "").split("_:")[0],
+                color=col, fontsize=7)
+    for c in clusters:
+        lo, hi = c["bbox_min"], c["bbox_max"]
+        ec = "white" if c.get("match") else "#ffd60a"
+        ax.add_patch(Rectangle((lo[0], lo[2]), hi[0] - lo[0], hi[2] - lo[2], fill=False, ec=ec, lw=1.2))
+    ax.set_aspect("equal")
+    ax.invert_yaxis()
+    ax.set_xlabel("x (m)")
+    ax.set_ylabel("z (m)")
+    ax.set_title(title, fontsize=10)
+    fig.text(0.5, 0.01, "red = removed points, green = added points, dashed = ground truth, "
+             "white box = correct detection, yellow box = false detection", ha="center", fontsize=7)
+    fig.tight_layout(rect=(0, 0.02, 1, 1))
+    fig.savefig(path, dpi=150)
+    plt.close(fig)
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--root", default="sessions")
+    ap.add_argument("--ref", default="S1")
+    ap.add_argument("--query", nargs="+", default=["S1b", "S2", "S3"])
+    ap.add_argument("--config", default="configs/change.yaml")
+    ap.add_argument("--set", action="append", help="override a config value, e.g. --set min_ratio=0.7")
+    a = ap.parse_args()
+
+    cfg = yaml.safe_load(open(a.config))
+    cfg.update(parse_set(a.set))
+    os.makedirs(OUT, exist_ok=True)
+    os.makedirs(os.path.join("results", "figures"), exist_ok=True)
+    cache = os.path.join(OUT, "cache")
+    ref = os.path.join(a.root, a.ref)
+
+    rows = []
+    for q in a.query:
+        qs = os.path.join(a.root, q)
+        gts = json.load(open(os.path.join(qs, "gt_changes.json")))
+        clusters, ref_map, changed, info = detect(ref, qs, cfg, cache)
+        m = metrics(clusters, gts, cfg["match_margin"])
+        with open(os.path.join(OUT, f"changes_{q}.json"), "w") as f:
+            json.dump({"ref": a.ref, "query": q, "config": cfg, "info": info, "metrics": m,
+                       "clusters": clusters}, f, indent=2)
+        title = (f"{a.ref} vs {q}: {m['clusters']} detections, {m['true_pos_clusters']} correct"
+                 + (f", {m['gt_found']}/{m['gt']} changes found" if gts else " (control: nothing changed)"))
+        overlay(os.path.join("results", "figures", f"change_{q}.png"), ref_map, changed, clusters, gts, title)
+        rows.append((q, m, info))
+
+        print(f"\n=== {a.ref} vs {q} ===  confirmed surfaces {info['ref_points']:,} of {info['ref_points_raw']:,} / "
+              f"{info['query_points']:,} of {info['query_points_raw']:,} pts, "
+              f"changed points: removed {info['removed_points']:,}, added {info['added_points']:,}  "
+              f"({info['t_total']:.0f}s)")
+        for c in sorted(clusters, key=lambda c: -c["num_points"]):
+            print(f"  {c['type']:<8} {c['num_points']:6d} pts  size {c['largest_side']:.2f} m  "
+                  f"centroid {np.round(c['centroid'], 2).tolist()}  -> {c['match'] or 'FALSE POSITIVE'}")
+        for g in gts:
+            print(f"  GT {g['type']:<8} {g['object']:<40} [{size_class(g)}]  "
+                  f"{'found' if g['object'] not in m['missed'] else 'MISSED'}")
+        if gts:
+            print(f"  precision {m['precision']:.2f}  recall {m['recall']:.2f}  F1 {m['f1']:.2f}")
+        else:
+            print(f"  false alarms: {m['clusters']}")
+
+    lines = [f"# Change detection vs {a.ref} (simulation)", "",
+             "| Pair | Detections | Correct | False | GT changes | Found | Precision | Recall | F1 | "
+             "Recall small | Recall medium | Recall large |",
+             "|---|---|---|---|---|---|---|---|---|---|---|---|"]
+    for q, m, _ in rows:
+        bs = m["recall_by_size"]
+        cell = lambda s: f"{bs[s][0]}/{bs[s][1]}" if s in bs else "-"  # noqa: E731
+        if m["gt"]:
+            lines.append(f"| {a.ref} vs {q} | {m['clusters']} | {m['true_pos_clusters']} | {m['false_pos_clusters']} | "
+                         f"{m['gt']} | {m['gt_found']} | {m['precision']:.2f} | {m['recall']:.2f} | {m['f1']:.2f} | "
+                         f"{cell('small')} | {cell('medium')} | {cell('large')} |")
+        else:
+            lines.append(f"| {a.ref} vs {q} (control) | {m['clusters']} | - | {m['clusters']} (false alarms) | 0 | - | "
+                         f"- | - | - | - | - | - |")
+    lines += ["", "A detection is correct if its type matches and its centroid lies inside a ground-truth box grown by "
+              f"{cfg['match_margin'] * 100:.0f} cm. Size = largest side of the GT box: small < 0.7 m, medium 0.7-1.2 m, "
+              "large > 1.2 m. Simulation has no sensor noise, so these numbers are an upper bound.", "",
+              "Settings: " + ", ".join(f"{k}={v}" for k, v in cfg.items())]
+    with open(os.path.join(OUT, "metrics.md"), "w") as f:
+        f.write("\n".join(lines) + "\n")
+    print("\n" + "\n".join(lines[:4 + len(rows)]))
+    print(f"\nwrote {OUT}/metrics.md, {OUT}/changes_*.json, results/figures/change_*.png")
+
+
+if __name__ == "__main__":
+    main()
