@@ -16,7 +16,9 @@ _STD = torch.tensor([0.229, 0.224, 0.225]).view(1, 3, 1, 1)
 
 def to_tensor(rgb: np.ndarray) -> torch.Tensor:
     """HxWx3 uint8 -> 3xHxW float in [0, 1]."""
-    return torch.from_numpy(np.ascontiguousarray(rgb)).permute(2, 0, 1).float() / 255.0
+    # PIL-backed arrays can be C-contiguous but read-only.  Torch warns that a
+    # tensor sharing such storage would have undefined behaviour if modified.
+    return torch.from_numpy(np.array(rgb, copy=True, order="C")).permute(2, 0, 1).float() / 255.0
 
 
 class Salad:

@@ -1,0 +1,587 @@
+Lifelong Mapping with Stability Aware
+Relocalisation and Change Detection
+Mobile Robotics Mid Semester Report
+Points in the Cloud
+November 2026
+Contents
+Part
+Project framing
+System development
+
+Evaluation and closure
+
+Back matter
+
+Section
+
+Page
+
+1 Problem Statement
+
+1
+
+2 Related Work
+
+2
+
+3 System Design and Method
+
+3
+
+4 Progress to Date
+
+4
+
+5 Evaluation Results
+
+5
+
+6 Limitations and Failure Analysis
+
+6
+
+7 Remaining Work Timeline
+
+6
+
+8 Conclusion
+
+6
+
+References
+
+7
+
+Abstract
+Indoor maps become stale when furniture moves, doors change state, or new objects appear. We are
+developing an RGB-D lifelong mapping system that preserves a compact reference map across sessions while
+supporting cold-start relocalisation and explicit change detection. The current pipeline records controlled
+multi-session data in Habitat-Sim, fuses each session into a sparse TSDF map, retrieves candidate places with
+SALAD, estimates pose with SuperPoint-LightGlue correspondences and PnP-RANSAC, verifies poses using
+depth consistency, and detects added or removed objects by testing observed free space. On four ReplicaCAD
+sessions, the relocaliser succeeds on 81% of 63 sampled queries, reduces harmful wrong poses from 8% to 3%
+with depth verification, and detects all eight simulated changes without false alarms. Transfer to the RRC
+ground-floor lab has produced two RealSense D455 maps: RS1 tracks all 470 frames over 11.74 m and
+reconstructs 335,989 mesh vertices, while RS2 tracks all 491 frames over 13.03 m and reconstructs 406,031
+vertices. The remaining work is real-world relocalisation and change evaluation, stability-aware map update,
+and a controlled ablation of error propagation.
+
+1 Problem Statement
+Given a reference RGB-D map and a later session with no initial pose, the system must estimate the camera
+pose in the reference frame, identify persistent scene changes, and update only the affected map regions. The
+map should remain geometrically consistent and bounded in size across repeated visits. A returned pose is
+considered successful when translation error is at most 10 cm and rotation error is at most 5 degrees; an
+incorrect accepted pose is more harmful than a refusal because it can corrupt change detection and subsequent
+map updates.
+
+1.1 Motivation and Contributions
+• Camera-based indoor operation with a RealSense D455 and a CPU-capable software stack, rather than
+dependence on a 3D LiDAR or a high-end GPU.
+• An end-to-end evaluation in which relocalisation, change detection, and map maintenance are measured
+together instead of assuming perfect upstream estimates.
+• Depth-based verification that rejects physically inconsistent relocalisation hypotheses and an
+observation-aware free-space test that does not confuse unobserved regions with removals.
+• A per-voxel stability field, under implementation, that will allow persistent regions to receive more weight
+during pose verification and map update.
+
+Points in the Cloud | Mobile Robotics
+
+1
+
+2 Related Work
+2.1 Lifelong Mapping and Persistence
+Long-term mapping methods represent temporal change at different granularities. Biber and Duckett maintain
+maps at multiple adaptation rates [3], while FreMEn models periodic occupancy changes per cell [4].
+LT-mapper separates alignment, change detection, and update into modules [5], and ELite propagates a soft
+ephemerality estimate through a LiDAR mapping system [6]. Our design adopts the modular structure and a
+soft stability estimate, but targets RGB-D sensing and explicitly measures cold-start relocalisation before any
+cross-session update.
+
+2.2 Map Representation
+TSDF fusion averages repeated depth observations into a smooth implicit surface [7, 8]. This representation is
+well suited to RealSense data because each voxel stores both a signed distance and an observation weight.
+Sparse voxel block hashing avoids allocating empty space, and the extracted mesh supports geometric
+comparison. OctoMap provides probabilistic free, occupied, and unknown states [9], but its octree surface is
+less suitable for the fine geometric differences needed here. We therefore use a sparse TSDF for surface
+reconstruction and consult raw depth rays when explicit free-space evidence is required.
+
+2.3 Cold Start Relocalisation
+Hierarchical localisation first retrieves likely places and then estimates metric pose [10]. SALAD supplies a
+DINOv2-based global descriptor that is tolerant of viewpoint and appearance changes [11]. SuperPoint detects
+repeatable local features [12], and LightGlue matches them efficiently [13]. We lift reference keypoints to 3D
+using depth, solve 3D-2D pose with EPnP inside RANSAC [14], refine it by nonlinear least squares, and
+verify it using depth consistency. ICP [15] remains planned as a final refinement for cases where the recovered
+pose is near the solution but offset along a weakly textured surface.
+
+2.4 Change Detection and Map Update
+Prior dense RGB-D systems compare TSDFs to maintain a consistent reconstruction [17]. DUFOMap uses
+observed free space to distinguish dynamic occupancy [18], while POCD updates object-level beliefs
+probabilistically [19]. Khronos separates motion within a session from changes across sessions [20]. Our
+current detector follows the same physical principle: a surface counts as removed only when later depth rays
+demonstrably pass through its former location. Self-consistency filtering suppresses mesh fringes, and
+connected components convert changed points into object-level detections. The next stage will combine these
+observations across sessions through a stability posterior instead of committing after one observation.
+
+2.5 Project Viability
+Every stage uses an established method with CPU implementations: RTAB-Map for within-session tracking
+[1], Open3D-style sparse TSDF fusion, learned retrieval and matching for relocalisation, and geometric ray
+tests for change detection. The project contribution is the integration and cross-session evaluation of these
+stages under controlled scene changes, followed by a transfer to real RGB-D recordings.
+
+Points in the Cloud | Mobile Robotics
+
+2
+
+3 System Design and Method
+Stage
+
+Input
+
+Method
+
+Output
+
+Within-session
+tracking
+
+RGB-D sequence
+
+RTAB-Map F2M odometry, loop closure, graph
+optimisation
+
+6-DoF poses and
+keyframes
+
+Session map
+
+Depth, colour, poses
+
+Sparse 2 cm TSDF fusion and surface extraction
+
+Mesh, weighted TSDF
+
+Cold-start
+relocalisation
+
+Query RGB-D,
+reference keyframes
+
+SALAD top-5, SuperPoint-LightGlue,
+EPnP-RANSAC, LM
+
+Candidate camera
+pose
+
+Pose verification
+
+Candidate pose and
+depth
+
+3D depth consistency; reject below 0.80
+
+Accepted pose or
+refusal
+
+Change detection
+
+Aligned session
+observations
+
+Self-filter, see-through ray test, 5 cm clustering
+
+Added and removed
+objects
+
+Map update
+
+Changes and stability
+
+Edit changed regions and update voxel evidence
+
+Reference map for
+next session
+
+3.1 Tracking and Mapping
+RTAB-Map estimates a camera-to-world transformation for each frame from visual odometry and closes loops
+with a bag-of-words place recogniser [1, 2]. The resulting trajectory drives sparse TSDF integration. Each
+active voxel stores signed distance, confidence weight, and colour. For real D455 recordings, depth is limited
+to 3 m, discontinuities larger than 8 cm are masked, and mesh extraction requires at least three supporting
+observations. Connected-component pruning and Taubin smoothing remove small islands and staircase
+artefacts without materially shrinking objects. A two-stage trajectory and floor-plane alignment corrects
+handheld camera tilt before fusion.
+
+3.2 Cold Start Relocalisation
+The reference database samples every third S1 frame, producing 170 keyframes. SALAD retrieves five
+candidates. SuperPoint and LightGlue establish local correspondences; reference pixels are lifted into world
+coordinates with their depth and stored pose. EPnP-RANSAC runs for up to 2,000 iterations with a 4 pixel
+threshold and requires at least 15 inliers, after which Levenberg-Marquardt refinement minimises reprojection
+error. Verification projects query depth into the candidate reference view. Surfaces within 5 cm are consistent,
+points in front of a surface are violations, and occluded points are ignored. The highest-consistency candidate
+is accepted only at 0.80 or above.
+
+3.3 Change Detection
+A TSDF surface point must first agree with at least two depth frames from its own session and be seen through
+in fewer than 10% of its observations. For a reference point to be removed, query rays must pass at least 4 cm
+behind it in at least three frames and in 80% of observing views; the added-object test is symmetric. A
+nearest-depth check over a 3 by 3 image window reduces silhouette errors. Changed points are grouped on a 5
+cm grid with one-cell dilation, and clusters smaller than 150 points or 10 cm are discarded.
+
+3.4 Stability Aware Update
+The planned map state augments each voxel with a Beta-style stability estimate. Repeated agreement increases
+confidence that a region is persistent; repeated, verified disagreement lowers it. Pose verification will weight
+stable geometry more heavily, while map update will replace only changed regions and retire keyframes whose
+views are no longer current. This prevents repeated visits from continually growing the map.
+
+Points in the Cloud | Mobile Robotics
+
+3
+
+4 Progress to Date
+4.1 Multi Session Simulation Dataset
+The Habitat-Sim recorder uses ReplicaCAD apartment apt_0 with a 640 by 480 RGB-D camera at 1.2 m
+height and 90 degree horizontal field of view. Session-specific trajectories start from different poses and
+contain panoramic turns at spread waypoints. Four sessions totalling 2,126 frames have passed pose, depth,
+overlap, and ground-truth visibility checks. S1 is the reference; S1b changes only the path; S2 and S3 contain
+distinct object additions and removals.
+Session
+
+Frames
+
+Role
+
+Ground truth changes
+
+S1
+
+510
+
+Reference
+
+None
+
+S1b
+
+470
+
+Unchanged control
+
+None
+
+S2
+
+523
+
+Changed session
+
+1 removed and 3 added
+
+S3
+
+623
+
+Held-out changed session
+
+2 removed and 2 added
+
+4.2 RRC Ground-Floor Lab Mapping
+Two handheld RealSense D455 sessions were recorded in the RRC ground-floor lab and processed through the
+same RTAB-Map and TSDF backend. Increasing the number of visual features, lowering the minimum inlier
+count, correcting floor alignment, limiting depth to 3 m, and filtering depth discontinuities produced complete
+tracked trajectories in both sessions. The measurements below were recomputed from the downloaded session
+artefacts by the project notebook.
+Session
+
+Tracked frames
+
+Trajectory
+
+Mesh vertices
+
+Mesh triangles
+
+RS1
+
+470 / 470 (100%)
+
+11.74 m
+
+335,989
+
+641,140
+
+RS2
+
+491 / 491 (100%)
+
+13.03 m
+
+406,031
+
+770,780
+
+(a) RS1: 335,989 vertices
+
+(b) RS2: 406,031 vertices
+
+Figure 1 Top-down TSDF reconstructions of the RRC ground-floor lab. Both maps use 2 cm voxels; black regions were not
+observed by the handheld camera.
+
+4.3 Implemented Backend
+The repository contains reproducible scripts for session checks, TSDF construction, relocalisation, change detection, plotting,
+and a complete simulation run. The real-session result confirms transfer of tracking and mapping to the D455; quantitative
+real-world relocalisation and change-detection tests remain to be completed.
+
+Points in the Cloud | Mobile Robotics
+
+4
+
+5 Evaluation Results
+5.1 Relocalisation
+We evaluate frame 0 and twenty evenly spaced frames from each later session. Success requires at most 10 cm
+translation error and 5 degrees rotation error. The top-5 method runs in about 2.5 s per query on CPU. Depth
+verification raises success from 78% to 81% and, more importantly, reduces accepted wrong poses from 8% to
+3%. Exhaustive matching solves all three frame-0 cold starts but takes about 50 s, showing that retrieval
+quality is the principal remaining bottleneck.
+Method
+
+Queries
+
+Success
+
+Wrong pose
+
+Refused
+
+Median error
+
+Retrieval only
+
+63
+
+11%
+
+-
+
+-
+
+-
+
+Top-5 PnP
+
+63
+
+78%
+
+8%
+
+14%
+
+1.0 cm, 0.26 deg
+
+Top-5 PnP and depth
+
+63
+
+81%
+
+3%
+
+16%
+
+1.2 cm, 0.27 deg
+
+Cold start brute force
+
+3
+
+100%
+
+0%
+
+0%
+
+0.6 cm, 0.14 deg
+
+5.2 Change Detection
+The unchanged S1b control produces no detections. S2 and S3 each contain four changes, and all eight are
+detected with no false positives under the specified centroid-and-type scoring rule. This yields precision,
+recall, and F1 of 1.00 on both changed pairs. The self-consistency filter is essential: the initial unfiltered
+method produced 41 false alarms on S1b and 47 on S2 because small TSDF fringes appeared as paired
+additions and removals.
+Pair
+
+Detections
+
+Correct
+
+False
+
+Recall
+
+F1
+
+S1 vs S1b
+
+0
+
+-
+
+0
+
+-
+
+-
+
+S1 vs S2
+
+4
+
+4
+
+0
+
+1.00
+
+1.00
+
+S1 vs S3
+
+4
+
+4
+
+0
+
+1.00
+
+1.00
+
+Figure 2 S1 versus S2 change detections. Green points
+indicate added surfaces and red points indicate removed
+surfaces. White boxes are correct detections; dashed boxes
+are ground truth.
+
+Points in the Cloud | Mobile Robotics
+
+5
+
+6 Limitations and Failure Analysis
+The RRC ground-floor lab results establish real-world tracking and reconstruction, but they do not yet measure
+cross-session relocalisation accuracy or object-change precision. The simulation results still use exact
+reference poses and noise-free depth, so they are an upper bound on those downstream tasks. Relocalisation
+refusals occur in blank-wall and close-up views where few repeatable keypoints are available. Repeated chairs,
+plants, lamps, and beanbags can create a visually convincing but wrong PnP solution. Depth verification
+catches motion toward or away from a surface, but it cannot reliably detect displacement parallel to a flat wall;
+one S1b query remained 68 cm wrong with perfect depth consistency. Dense map-based ICP and multi-frame
+query evidence are the planned remedies.
+The change detector also assumes reliable alignment. Pose error can turn unchanged edges into apparent
+additions and removals, and the current thresholds were tuned on simulated geometry. The S3 beanbag lies in a
+cluttered corner whose axis-aligned ground-truth box overlaps neighbouring surfaces; the score must therefore
+be interpreted with that ambiguity. Real D455 depth has range-dependent noise and missing values, requiring a
+controlled pose-error transfer experiment before the same thresholds can be trusted.
+
+7 Remaining Work Timeline
+Period
+
+Planned work
+
+Evidence to produce
+
+5 to 9 Nov
+
+Validate the RRC RS1 and RS2 reconstructions; complete
+the stability field and selective map update
+
+Checked real TSDF maps, updated map
+state, unit checks
+
+10 to 13 Nov
+
+Record at least two controlled real sessions with documented
+object changes and repeated starting views
+
+RGB-D sessions, change log, qualitative
+overlays
+
+14 to 16 Nov
+
+Run full simulated and real pipelines; sweep pose
+perturbations; compare with and without stability weighting
+
+Transfer curve, relocalisation and change
+tables, ablation
+
+17 to 20 Nov
+
+Analyse failures, profile runtime and map growth, freeze
+configurations
+
+Final figures, limitations, reproducibility log
+
+21 to 22 Nov
+
+Complete report, code cleanup, README links, and viva
+slides
+
+Submission package and presentation
+
+23 Nov
+
+Final submission
+
+Final PDF, code archive, viva material
+
+8 Conclusion
+The mid-semester system demonstrates the complete backend path from multi-session RGB-D data to maps,
+cold-start poses, and object-level changes. Controlled simulation provides reproducible ground truth and
+shows that depth verification reduces harmful relocalisation errors, while observation-aware change detection
+avoids false removals in unseen space. Two fully tracked D455 sessions and dense TSDF reconstructions of
+the RRC ground-floor lab demonstrate that the tracking and mapping backend transfers to a real site. The next
+milestone is to quantify real cross-session relocalisation and change detection, then use the stability field to
+keep the map accurate and compact across repeated visits.
+
+Points in the Cloud | Mobile Robotics
+
+6
+
+References
+[1] M. Labbe and F. Michaud, RTAB-Map as an open-source lidar and visual simultaneous localization and mapping library for large-scale
+and long-term online operation, Journal of Field Robotics, 2019.
+[2] D. Galvez-Lopez and J. D. Tardos, Bags of binary words for fast place recognition in image sequences, IEEE Transactions on Robotics,
+2012.
+[3] P. Biber and T. Duckett, Dynamic maps for long-term operation of mobile service robots, Robotics Science and Systems, 2005.
+[4] T. Krajnik, J. P. Fentanes, J. M. Santos, and T. Duckett, FreMEn Frequency map enhancement for long-term mobile robot autonomy in
+changing environments, IEEE Transactions on Robotics, 2017.
+[5] G. Kim and A. Kim, LT-mapper A modular framework for LiDAR-based lifelong mapping, IEEE ICRA, 2022.
+[6] H. Gil et al., Ephemerality meets LiDAR-based lifelong mapping, IEEE ICRA, 2025.
+[7] B. Curless and M. Levoy, A volumetric method for building complex models from range images, ACM SIGGRAPH, 1996.
+[8] R. A. Newcombe et al., KinectFusion Real-time dense surface mapping and tracking, IEEE ISMAR, 2011.
+[9] A. Hornung, K. M. Wurm, M. Bennewitz, C. Stachniss, and W. Burgard, OctoMap An efficient probabilistic 3D mapping framework
+based on octrees, Autonomous Robots, 2013.
+[10] P.-E. Sarlin, C. Cadena, R. Siegwart, and M. Dymczyk, From coarse to fine Robust hierarchical localization at large scale, IEEE
+CVPR, 2019.
+[11] S. Izquierdo and J. Civera, Optimal transport aggregation for visual place recognition, IEEE CVPR, 2024.
+[12] D. DeTone, T. Malisiewicz, and A. Rabinovich, SuperPoint Self-supervised interest point detection and description, CVPR
+Workshops, 2018.
+[13] P. Lindenberger, P.-E. Sarlin, and M. Pollefeys, LightGlue Local feature matching at light speed, IEEE ICCV, 2023.
+[14] M. A. Fischler and R. C. Bolles, Random sample consensus A paradigm for model fitting with applications to image analysis and
+automated cartography, Communications of the ACM, 1981.
+[15] P. J. Besl and N. D. McKay, A method for registration of 3-D shapes, IEEE TPAMI, 1992.
+[16] H. Taira et al., InLoc Indoor visual localization with dense matching and view synthesis, IEEE CVPR, 2018.
+[17] M. Fehr et al., TSDF-based change detection for consistent long-term dense reconstruction and dynamic object discovery, IEEE ICRA,
+2017.
+[18] D. Duberg, Q. Zhang, M. Jia, and P. Jensfelt, DUFOMap Efficient dynamic awareness mapping, IEEE Robotics and Automation
+Letters, 2024.
+[19] J. Qian et al., POCD Probabilistic object-level change detection and volumetric mapping in semi-static scenes, Robotics Science and
+Systems, 2022.
+[20] L. Schmid, M. Abate, Y. Chang, and L. Carlone, Khronos A unified approach for spatio-temporal metric-semantic SLAM in dynamic
+environments, Robotics Science and Systems, 2024.
+[21] N. Trekel et al., Benchmark for evaluating long-term localization in indoor environments under substantial static and dynamic scene
+changes, IEEE IROS, 2025.
+[22] M. Savva et al., Habitat A platform for embodied AI research, IEEE ICCV, 2019.
+
+Points in the Cloud | Mobile Robotics
+
+7
+
+

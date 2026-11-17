@@ -1,0 +1,246 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[a4paper,margin=2.0cm]{geometry}
+\usepackage{graphicx,tabularx,array,enumitem,caption,hyperref,microtype,float,tikz}
+\DeclareFontFamily{TU}{libserif}{}
+\DeclareFontShape{TU}{libserif}{m}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf]"}{}
+\DeclareFontShape{TU}{libserif}{m}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSerif-Italic.ttf]"}{}
+\DeclareFontShape{TU}{libserif}{b}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf]"}{}
+\DeclareFontShape{TU}{libserif}{b}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf]"}{}
+\DeclareFontShape{TU}{libserif}{bx}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf]"}{}
+\DeclareFontShape{TU}{libserif}{bx}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSerif-BoldItalic.ttf]"}{}
+\DeclareFontFamily{TU}{libsans}{}
+\DeclareFontShape{TU}{libsans}{m}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf]"}{}
+\DeclareFontShape{TU}{libsans}{m}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSans-Italic.ttf]"}{}
+\DeclareFontShape{TU}{libsans}{b}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf]"}{}
+\DeclareFontShape{TU}{libsans}{b}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf]"}{}
+\DeclareFontShape{TU}{libsans}{bx}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf]"}{}
+\DeclareFontShape{TU}{libsans}{bx}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationSans-BoldItalic.ttf]"}{}
+\DeclareFontFamily{TU}{libmono}{}
+\DeclareFontShape{TU}{libmono}{m}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationMono-Regular.ttf]"}{}
+\DeclareFontShape{TU}{libmono}{m}{it}{<-> "[/usr/share/fonts/truetype/liberation/LiberationMono-Italic.ttf]"}{}
+\DeclareFontShape{TU}{libmono}{b}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf]"}{}
+\DeclareFontShape{TU}{libmono}{bx}{n}{<-> "[/usr/share/fonts/truetype/liberation/LiberationMono-Bold.ttf]"}{}
+\renewcommand{\rmdefault}{libserif}
+\renewcommand{\sfdefault}{libsans}
+\renewcommand{\ttdefault}{libmono}
+\usetikzlibrary{arrows.meta,positioning}
+\hypersetup{hidelinks}
+\setlist{nosep,leftmargin=*}
+\captionsetup{font=small}
+\urlstyle{same}
+\setcounter{tocdepth}{0}
+\title{Lifelong Mapping with Stability-Aware Relocalisation and Change Detection\\[0.35em]
+\large Mobile Robotics Mid-Submission Report}
+\author{Points in the Cloud}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.2cm}
+
+\begin{abstract}
+Indoor maps become stale when furniture moves, doors change state, or new objects appear. We are developing an RGB-D lifelong mapping system that preserves a compact reference map across sessions while supporting cold-start relocalisation and explicit change detection. The pipeline records controlled multi-session data in Habitat-Sim, fuses each session into a sparse TSDF map, retrieves candidate places with SALAD, estimates pose with SuperPoint-LightGlue correspondences and PnP-RANSAC, verifies poses using depth consistency, and detects added or removed objects through observed free space. On four ReplicaCAD sessions, the relocaliser succeeds on 81\% of 63 sampled queries, reduces accepted wrong poses from 8\% to 3\%, and detects all eight simulated changes without false alarms. Transfer to the RRC ground-floor lab produced two RealSense D455 maps: RS1 tracks all 470 frames over 11.74 m and reconstructs 335,989 mesh vertices, while RS2 tracks all 491 frames over 13.03 m and reconstructs 406,031 vertices. Remaining work covers real cross-session evaluation and stability-aware map update.
+\end{abstract}
+
+\section{Problem Statement}
+\label{sec:problem}
+Given a reference RGB-D map and a later session with no initial pose, the system must estimate the camera pose in the reference frame, identify persistent scene changes, and update only the affected map regions. The map should remain geometrically consistent and bounded in size across repeated visits. A returned pose is successful when translation error is at most 10 cm and rotation error is at most 5 degrees; an incorrect accepted pose is more harmful than a refusal because it can corrupt change detection and subsequent map updates.
+
+\subsection{Motivation and Contributions}
+\begin{itemize}
+\item Camera-based indoor operation with a RealSense D455 and a CPU-capable software stack rather than dependence on a 3D LiDAR or a high-end GPU.
+\item A modular evaluation of relocalisation and change detection, with cross-stage integration and stability-aware map maintenance planned.
+\item Depth-based pose verification and an observation-aware free-space test that does not confuse unobserved regions with removals.
+\item A per-voxel stability field, under implementation, that will weight persistent regions during verification and update.
+\end{itemize}
+
+\section{Related Work}
+\label{sec:related}
+Long-term mapping methods represent temporal change at different granularities. Biber and Duckett maintain maps at multiple adaptation rates~\cite{biber}, while FreMEn models periodic occupancy changes per cell~\cite{fremen}. LT-mapper separates alignment, change detection, and update into modules~\cite{ltmapper}, and ELite propagates soft ephemerality through a LiDAR mapping system~\cite{elite}. Our design adopts this modular structure and a soft stability estimate, but targets RGB-D sensing and explicitly measures cold-start relocalisation.
+
+TSDF fusion averages repeated depth observations into a smooth implicit surface~\cite{curless,kinectfusion}. Sparse voxel blocks avoid allocating empty space. OctoMap provides probabilistic free, occupied, and unknown states~\cite{octomap}, but its octree surface is less suitable for the fine geometric differences needed here. We therefore use a sparse TSDF for reconstruction and raw depth rays for explicit free-space evidence.
+
+Hierarchical localisation first retrieves likely places and then estimates metric pose~\cite{sarlin}. SALAD provides a DINOv2-based global descriptor~\cite{salad}; SuperPoint detects local features~\cite{superpoint}, and LightGlue matches them efficiently~\cite{lightglue}. InLoc demonstrates indoor localisation under substantial viewpoint and appearance change~\cite{inloc}. We lift reference keypoints to 3D, solve 3D-2D pose with EPnP inside RANSAC~\cite{ransac}, and verify it using depth consistency. ICP~\cite{icp} remains planned as a final refinement.
+
+Prior RGB-D systems compare TSDFs to maintain consistent reconstruction~\cite{fehr}. DUFOMap uses observed free space to distinguish dynamic occupancy~\cite{dufomap}, POCD updates object-level beliefs~\cite{pocd}, and Khronos separates within-session motion from cross-session change~\cite{khronos}. LILocBench provides a complementary real-world benchmark for long-term indoor localisation under static and dynamic changes~\cite{liloc}.
+
+\textbf{Research gap.} Existing systems usually evaluate mapping, relocalisation, or change detection in isolation, and many lifelong systems assume LiDAR or a known starting pose. Our project instead combines RGB-D session mapping, cold-start visual relocalisation, geometric pose verification, and observation-aware change detection in one CPU-capable indoor pipeline. This combination is necessary because an accepted pose error can otherwise propagate directly into false changes and map corruption.
+
+\section{System Design and Method}
+\label{sec:method}
+The mapping, relocalisation, and change-detection stages are currently evaluated independently. Simulation change detection uses sessions in a shared ground-truth world frame. Passing a depth-verified estimated pose into change detection and then selectively updating the persistent map is the next integration step.
+
+\begin{table}[H]
+\centering\scriptsize
+\renewcommand{\arraystretch}{0.92}
+\begin{tabularx}{\linewidth}{|p{3.25cm}|X|}
+\hline
+\textbf{Component} & \textbf{Purpose in the implemented pipeline} \\ \hline
+RTAB-Map & Estimates within-session trajectories and closes loops. \\ \hline
+Sparse TSDF & Fuses RGB-D observations into a 2 cm session map. \\ \hline
+SALAD & Retrieves five visually similar reference keyframes. \\ \hline
+SuperPoint + LightGlue & Detects and matches local image features. \\ \hline
+PnP-RANSAC + LM & Estimates and refines pose from 3D--2D correspondences. \\ \hline
+Depth verification & Rejects candidates whose projected geometry is inconsistent. \\ \hline
+Change detection & Finds added and removed surfaces using observed free-space evidence. \\ \hline
+Stability-aware update & Planned selective update that preserves repeatedly stable geometry. \\ \hline
+\end{tabularx}
+\caption{Component responsibilities; planned work is labelled explicitly.}
+\end{table}
+
+RTAB-Map estimates a camera-to-world transformation for each frame from visual odometry and closes loops with a bag-of-words recogniser~\cite{rtab,dbow}. The trajectory drives sparse TSDF integration. For real D455 recordings, depth is range-gated, discontinuities larger than 8 cm are masked, and mesh extraction requires three supporting observations. Connected-component pruning and Taubin smoothing remove small islands and staircase artefacts. Two-stage trajectory and floor-plane alignment corrects handheld tilt.
+
+The reference database samples every third S1 frame, producing 170 keyframes. SALAD retrieves five candidates. SuperPoint and LightGlue produce correspondences; reference pixels are lifted into world coordinates with depth and the stored pose. EPnP-RANSAC runs for up to 2,000 iterations with a 4 pixel threshold and requires 15 inliers. Verification compares projected query depth against reference depth; the best candidate is accepted only when consistency is at least 0.80.
+
+A TSDF surface point must agree with two depth frames from its own session. A reference point is removed only when query rays pass 4 cm behind it in at least three frames and in 80\% of observing views. The added-object test is symmetric. Changed points are clustered on a 5 cm grid, and clusters smaller than 150 points or 10 cm are rejected. The planned map state adds a Beta-style stability estimate per voxel so persistent regions receive greater weight and only verified changes alter the map.
+
+\clearpage
+\thispagestyle{plain}
+\noindent\includegraphics[width=\linewidth,height=0.96\textheight,keepaspectratio]{figures/architecture_full.png}
+\clearpage
+
+\section{Progress to Date}
+\label{sec:progress}
+The Habitat-Sim recorder uses ReplicaCAD apartment \texttt{apt\_0} with a 640 by 480 RGB-D camera~\cite{habitat}. Four sessions totalling 2,126 frames pass pose, depth, overlap, and ground-truth visibility checks. The corrected S3 recording contains 623 frames.
+
+\begin{table}[h]
+\centering\small
+\begin{tabularx}{0.94\linewidth}{|l|r|X|X|}
+\hline
+Session & Frames & Role & Ground-truth changes \\ \hline
+S1 & 510 & Reference & None \\ \hline
+S1b & 470 & Unchanged control & None \\ \hline
+S2 & 523 & Changed session & 1 removed, 3 added \\ \hline
+S3 & 623 & Held-out changed session & 2 removed, 2 added \\ \hline
+\end{tabularx}
+\end{table}
+
+Two handheld RealSense D455 sessions from the RRC ground-floor lab were processed through RTAB-Map and TSDF fusion. Both produce complete tracked trajectories and dense 2 cm TSDF meshes.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{|l|c|c|r|r|}
+\hline
+Session & Tracked frames & Trajectory & Mesh vertices & Mesh triangles \\ \hline
+RS1 & 470/470 (100\%) & 11.74 m & 335,989 & 641,140 \\ \hline
+RS2 & 491/491 (100\%) & 13.03 m & 406,031 & 770,780 \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}[t]{0.48\linewidth}\centering
+\includegraphics[width=0.95\linewidth]{figures/rs1_tsdf_topdown.png}\\[-1mm]
+\small (a) RS1: 335,989 vertices
+\end{minipage}\hfill
+\begin{minipage}[t]{0.48\linewidth}\centering
+\includegraphics[width=0.95\linewidth]{figures/rs2_tsdf_topdown.png}\\[-1mm]
+\small (b) RS2: 406,031 vertices
+\end{minipage}
+\caption{RRC ground-floor TSDF reconstructions. Both sessions track every frame and recover the same laboratory footprint; coverage differences follow the two handheld paths.}
+\end{figure}
+
+The repository includes reproducible scripts for session checks, mapping, relocalisation, change detection, and plotting. The simulation backend completes in about ten minutes on a laptop CPU. The real sessions verify transfer of tracking and mapping; quantitative real-world relocalisation and change-detection tests remain future work.
+
+\noindent\textbf{Project resources.} \href{https://github.com/DevashreeKulkarni/lifelong-mapping}{GitHub repository}; \href{https://drive.google.com/drive/folders/1O5z6IEOseOysp118CRZBWbmdD7Vj_sl6?usp=sharing}{TSDF visualisations for the two real sessions}.
+
+\begin{table}[H]
+\centering\scriptsize
+\renewcommand{\arraystretch}{0.92}
+\begin{tabularx}{\linewidth}{|X|p{3.0cm}|X|}
+\hline
+\textbf{Component} & \textbf{Status} & \textbf{Evidence or next step} \\ \hline
+Simulation data collection & Completed & Four validated ReplicaCAD sessions \\ \hline
+RTAB-Map tracking and TSDF reconstruction & Completed & RS1 and RS2 fully tracked and meshed \\ \hline
+Simulated relocalisation & Evaluated & 63 queries; results in Table~\ref{tab:loc} \\ \hline
+Simulated change detection & Evaluated & Eight changes recovered without false positives \\ \hline
+Real cross-session evaluation & Pending & Record controlled changed RRC sessions \\ \hline
+Stability-aware map update & Under implementation & Complete stability field and selective update \\ \hline
+ICP refinement & Planned & Evaluate after the real pose-error study \\ \hline
+\end{tabularx}
+\caption{Implemented, evaluated, and remaining components at this checkpoint.}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.48\linewidth]{figures/change_S2_light.png}\hfill
+\includegraphics[width=0.48\linewidth]{figures/change_S3_light.png}
+\caption{Simulation progress: S2 and S3 each recover all four ground-truth changes with no false positives. Green marks added surfaces and red marks removed surfaces.}
+\label{fig:sim-changes}
+\end{figure}
+
+\section{Evaluation Results}
+\label{sec:evaluation}
+Each of S1b, S2, and S3 contributes frame 0 plus twenty evenly spaced queries (63 total). An accepted pose is a \emph{success} when translation error is at most 10 cm and rotation error at most 5 degrees; \emph{wrong} means an accepted pose violates either threshold, while \emph{refused} means no pose is returned. For depth verification, query points sampled every eight pixels are projected into the candidate keyframe: points within 5 cm of its depth are consistent, points in front are violations, and occluded points are ignored. The score is consistent/(consistent + violations), with at least 100 comparisons, and candidates below 0.80 are refused.
+
+The top-5 relocaliser runs in about 2.5 s per query on CPU. Depth verification raises success from 78\% to 81\% and reduces accepted wrong poses from 8\% to 3\%. Exhaustive matching solves all three cold starts but takes about 50 s.
+
+\begin{table}[h]
+\centering\small
+\begin{tabular}{|l|r|r|r|r|l|}
+\hline
+Method & Queries & Success & Wrong & Refused & Median error \\
+\hline
+Retrieval only & 63 & 11\% & -- & -- & -- \\ \hline
+Top-5 PnP & 63 & 78\% & 8\% & 14\% & 1.0 cm, 0.26 deg \\ \hline
+Top-5 PnP + depth & 63 & 81\% & 3\% & 16\% & 1.2 cm, 0.27 deg \\ \hline
+Cold-start brute force & 3 & 100\% & 0\% & 0\% & 0.6 cm, 0.14 deg \\ \hline
+\end{tabular}
+\caption{Relocalisation results.}
+\label{tab:loc}
+\end{table}
+
+The unchanged S1b control produces no detections. S2 and S3 each contain four changes, and all eight are detected with no false positives, yielding precision, recall, and F1 of 1.00. The self-consistency filter is essential: the unfiltered method produced 41 false alarms on S1b and 47 on S2.
+
+\section{Limitations and Remaining Work}
+\label{sec:limitations}
+The RRC results establish real-world tracking and reconstruction but do not yet measure cross-session relocalisation or change precision. Simulation uses exact poses and noise-free depth, so downstream results are an upper bound. Relocalisation fails in blank-wall views and around repeated objects. Depth verification catches displacement toward or away from a surface but not motion parallel to a flat wall; dense map-based ICP and multi-frame evidence are planned. Change detection assumes reliable alignment, and its thresholds require a controlled pose-error experiment before use with D455 data.
+
+\begin{table}[H]
+\label{sec:timeline}
+\centering\small
+\begin{tabularx}{\linewidth}{|p{2.0cm}|X|p{4.0cm}|}
+\hline
+Period & Work & Evidence \\
+\hline
+3--9 Nov & Validate RRC maps; implement stability field; prepare pose-error study & Checked maps, stability state, test protocol \\ \hline
+10--16 Nov & Record controlled RRC sessions S5/S6; evaluate the full system and stability ablation & RGB-D data, change log, transfer curve, result tables \\ \hline
+17--20 Nov & Analyse failures, runtime, and map growth; freeze figures and settings & Final analysis and figures \\ \hline
+21--22 Nov & Final report, code cleanup, README access checks, and viva slides & Submission package and slides \\ \hline
+23 Nov & Final submission & Final PDF, code, and viva material \\ \hline
+\end{tabularx}
+\caption{Remaining project schedule.}
+\end{table}
+
+\section{Conclusion}
+\label{sec:conclusion}
+The mid-semester system demonstrates the core backend components for converting multi-session RGB-D data into maps, cold-start poses, and object-level changes. Controlled simulation shows that depth verification reduces harmful relocalisation errors, while observation-aware change detection avoids false removals in unseen space. Two fully tracked D455 sessions and dense TSDF reconstructions of the RRC ground-floor lab demonstrate transfer of the tracking and mapping backend to a real site. The next milestone is integrating verified poses with change detection, followed by real cross-session evaluation and stability-aware map maintenance.
+
+\clearpage
+\label{sec:references}
+\bibliographystyle{ieeetr}
+\begin{thebibliography}{22}\small
+\bibitem{rtab} M. Labbe and F. Michaud, ``RTAB-Map as an open-source lidar and visual SLAM library for large-scale and long-term online operation,'' \emph{Journal of Field Robotics}, 2019.
+\bibitem{dbow} D. Galvez-Lopez and J. D. Tardos, ``Bags of binary words for fast place recognition,'' \emph{IEEE T-RO}, 2012.
+\bibitem{biber} P. Biber and T. Duckett, ``Dynamic maps for long-term operation of mobile service robots,'' \emph{RSS}, 2005.
+\bibitem{fremen} T. Krajnik et al., ``FreMEn Frequency map enhancement for long-term mobile robot autonomy,'' \emph{IEEE T-RO}, 2017.
+\bibitem{ltmapper} G. Kim and A. Kim, ``LT-mapper,'' \emph{IEEE ICRA}, 2022.
+\bibitem{elite} H. Gil et al., ``Ephemerality meets LiDAR-based lifelong mapping,'' \emph{IEEE ICRA}, 2025.
+\bibitem{curless} B. Curless and M. Levoy, ``A volumetric method for building complex models from range images,'' \emph{SIGGRAPH}, 1996.
+\bibitem{kinectfusion} R. A. Newcombe et al., ``KinectFusion,'' \emph{IEEE ISMAR}, 2011.
+\bibitem{octomap} A. Hornung et al., ``OctoMap,'' \emph{Autonomous Robots}, 2013.
+\bibitem{sarlin} P.-E. Sarlin et al., ``From coarse to fine Robust hierarchical localization at large scale,'' \emph{CVPR}, 2019.
+\bibitem{salad} S. Izquierdo and J. Civera, ``Optimal transport aggregation for visual place recognition,'' \emph{CVPR}, 2024.
+\bibitem{superpoint} D. DeTone et al., ``SuperPoint,'' \emph{CVPR Workshops}, 2018.
+\bibitem{lightglue} P. Lindenberger et al., ``LightGlue,'' \emph{ICCV}, 2023.
+\bibitem{ransac} M. A. Fischler and R. C. Bolles, ``Random sample consensus,'' \emph{CACM}, 1981.
+\bibitem{icp} P. J. Besl and N. D. McKay, ``A method for registration of 3-D shapes,'' \emph{IEEE TPAMI}, 1992.
+\bibitem{inloc} H. Taira et al., ``InLoc: Indoor visual localization with dense matching and view synthesis,'' \emph{CVPR}, 2018.
+\bibitem{fehr} M. Fehr et al., ``TSDF-based change detection,'' \emph{IEEE ICRA}, 2017.
+\bibitem{dufomap} D. Duberg et al., ``DUFOMap,'' \emph{IEEE RA-L}, 2024.
+\bibitem{pocd} J. Qian et al., ``POCD,'' \emph{RSS}, 2022.
+\bibitem{khronos} L. Schmid et al., ``Khronos,'' \emph{RSS}, 2024.
+\bibitem{liloc} N. Trekel et al., ``Benchmark for evaluating long-term localization in indoor environments under substantial static and dynamic scene changes,'' \emph{IEEE/RSJ IROS}, 2025.
+\bibitem{habitat} M. Savva et al., ``Habitat: A platform for embodied AI research,'' \emph{ICCV}, 2019.
+\end{thebibliography}
+\end{document}

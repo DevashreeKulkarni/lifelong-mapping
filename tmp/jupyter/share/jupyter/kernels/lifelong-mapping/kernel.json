@@ -1,0 +1,19 @@
+{
+ "argv": [
+  "/home/anushka/lifelong-mapping/.venv/bin/python",
+  "-Xfrozen_modules=off",
+  "-m",
+  "ipykernel_launcher",
+  "-f",
+  "{connection_file}"
+ ],
+ "display_name": "Python 3.11 (lifelong-mapping)",
+ "language": "python",
+ "metadata": {
+  "debugger": true,
+  "supported_encryption": [
+   "curve"
+  ]
+ },
+ "kernel_protocol_version": "5.5"
+}

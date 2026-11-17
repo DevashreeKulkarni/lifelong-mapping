@@ -1,0 +1,283 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=20mm]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{tabularx}
+\usepackage{longtable}
+\usepackage{caption}
+\usepackage{float}
+\usepackage{microtype}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlist{nosep,leftmargin=*}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5pt}
+\renewcommand{\arraystretch}{1.14}
+\newcommand{\cmerr}{\,cm}
+\newcommand{\pp}{\,pp}
+\newcommand{\good}{\textbf}
+\graphicspath{{../../results/real_mapping_experiments/}}
+
+\title{Improving Indoor RGB-D Mapping on RS1 and RS2\\
+\large Implementation, TSDF Measurement, and Comparison with the Existing Output}
+\author{Lifelong Mapping Project}
+\date{18 November 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+This report implements and measures the mapping improvements that are possible with the currently recorded RS1 and RS2 data. The original RGB-D frames, calibration, RTAB-Map database, trajectory and mesh are preserved. New outputs add frame-quality gating, RealSense depth-edge cleaning, RGB-D ICP pose-graph refinement, marker-assisted loop proposals, three feature/matcher alternatives, and measured TSDF reconstruction variants. The best measured map in both sessions is the quality-filtered TSDF fused with the RGB-D-refined trajectory. Relative to the existing mesh, median raycast-to-recorded-depth error decreases from 2.228 to 1.412\,cm on RS1 (36.6\% reduction) and from 2.073 to 1.554\,cm on RS2 (25.0\% reduction). The result is not uniformly better: sampled-view coverage decreases by about one percentage point, and no independent ground truth is available. These qualifications are retained throughout the report.
+\end{abstract}
+
+\section{Outcome}
+
+The recommended current-data output is \texttt{filtered\_refined\_poses.ply} for each session. It combines RGB-D pose-graph optimisation with quality-filtered TSDF fusion. It is selected by measured depth agreement, not by visual preference.
+
+\begin{table}[H]
+\centering
+\caption{Existing mesh versus the recommended output. Lower depth error is better; higher coverage and threshold accuracy are better.}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Session & Output & Median error & P90 error & Within 2\,cm & Coverage \\
+\midrule
+RS1 & Existing & 2.228\,cm & 6.365\,cm & 45.50\% & 98.47\% \\
+RS1 & Recommended & \good{1.412\,cm} & \good{4.683\,cm} & \good{63.88\%} & 97.34\% \\
+RS2 & Existing & 2.073\,cm & 13.457\,cm & 48.75\% & 97.30\% \\
+RS2 & Recommended & \good{1.554\,cm} & \good{5.625\,cm} & \good{58.98\%} & 96.29\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The main trade-off is small loss of sampled-view coverage: $-1.13$ percentage points on RS1 and $-1.01$ percentage points on RS2. This is expected because weakly observed, blurred, discontinuity-edge, and small disconnected surfaces are deliberately excluded rather than retained as geometry.
+
+\section{Available data and hard limits}
+
+\begin{table}[H]
+\centering
+\caption{Dataset inventory used by this work.}
+\small
+\begin{tabularx}{\textwidth}{lrrX}
+\toprule
+Item & RS1 & RS2 & Consequence \\
+\midrule
+RGB frames, 640$\times$480 & 470 & 491 & Visual features and marker detection are available. \\
+Depth frames, uint16 millimetres & 470 & 491 & Metric RGB-D ICP, PnP, TSDF fusion and mesh raycasting are available. \\
+Camera intrinsics & yes & yes & Back-projection and reprojection are calibrated. \\
+Existing RTAB-Map poses/database & yes & yes & The original trajectory and mesh can be retained as the baseline. \\
+ArUco 5$\times$5 markers & yes & yes & Marker centres can propose metric loop constraints using depth. \\
+IMU samples and timestamps & no & no & Visual--inertial optimisation cannot be reconstructed after capture. \\
+Independent pose/mesh ground truth & no & no & Absolute trajectory error, completeness and geometric accuracy cannot be claimed. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+The expected RTAB-Map executables are not installed at \texttt{/opt/ros/jazzy/bin}, so the saved database cannot be reprocessed with new native RTAB-Map parameters in the present environment. The implemented fallback is an offline Open3D pose graph that starts from the saved RTAB-Map poses. IMU fusion is not implemented because neither session contains accelerometer, gyroscope or synchronisation data. Fabricating such measurements would invalidate the evaluation.
+
+\section{Changes implemented}
+
+\begin{longtable}{>{\raggedright\arraybackslash}p{0.17\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.24\textwidth}>{\raggedright\arraybackslash}p{0.23\textwidth}}
+\caption{Purpose, expected effect, and actual outcome of every implemented change.}\\
+\toprule
+Change & What it is used for & Expected change & Measured outcome \\
+\midrule
+\endfirsthead
+\toprule
+Change & What it is used for & Expected change & Measured outcome \\
+\midrule
+\endhead
+Frame-quality gating & Rejects poses with $>10$\,cm translation jumps, the lowest 5\% blur scores, depth coverage below 20\%, and suspicious transitions with $>3$\,cm depth reprojection error. & Prevent bad poses or weak frames from permanently writing duplicate surfaces into the TSDF. & Retained 446/470 RS1 frames and 465/491 original-pose RS2 frames. With refined RS2 poses, 463/491 were retained. \\
+\addlinespace
+RealSense depth cleaning & A $3\times3$ median filter removes speckle; a morphological depth gradient rejects flying pixels above 80\,mm/pixel at occlusion edges. & Cleaner furniture and wall boundaries; fewer veil-like triangles. & The filtered-existing-pose mesh alone reduced median error by 5.0\% on RS1 and 8.8\% on RS2. \\
+\addlinespace
+RGB-D pose graph & Every third frame is a keyframe. Point-to-plane ICP supplies consecutive and non-local edges; loop proposals are gated by distance, view angle, ICP fitness and RMSE. Corrections are interpolated to all frames. & Reduce accumulated pose inconsistency and align repeated surfaces. & Added 38 accepted geometric loops in RS1 and 33 in RS2. The final mesh median error fell to 1.412\,cm and 1.554\,cm respectively. \\
+\addlinespace
+ArUco-assisted loops & Detects \texttt{DICT\_5X5\_100} tags, lifts marker centres with depth, proposes non-local relative translations, and accepts a constraint only after dense ICP verification. & Recover revisits that appearance-only or proximity-only loop search may miss. & RS1: 14 marker keyframes, six proposals, three verified constraints. RS2: 10 marker keyframes but no later marker revisit. RS1 mesh error was 1.460\,cm, slightly worse than RGB-D-only, so markers are retained as an option but not selected by default. \\
+\addlinespace
+TSDF parameter revision & Uses 2.5\,cm voxels, 3.0\,m depth limit, extraction weight 5, 500-triangle component rejection, and eight Taubin smoothing iterations. & Suppress weak/far stereo geometry, disconnected fragments and high-frequency surface noise. & Large reduction in P90 depth error, especially RS2 (13.457 to 5.625\,cm). Mesh triangle count also falls, but triangle count is not treated as accuracy. \\
+\addlinespace
+Feature ablation & Tests ORB, SIFT, and SuperPoint+LightGlue on identical local and revisit pairs; each PnP estimate is compared with dense ICP. & Determine whether learned features improve relocalisation robustness on these recordings. & SuperPoint+LightGlue achieved 100\% PnP success, including all revisits, but was about 12 times slower than SIFT and did not minimise median translation disagreement. \\
+\bottomrule
+\end{longtable}
+
+The implementation is non-destructive. Original RTAB-Map pose, database, and TSDF mesh files are never overwritten. Derived poses, meshes, metrics, CSV rows, and figures are written below:
+\begin{center}
+\texttt{results/real\_mapping\_experiments/}
+\end{center}
+
+\section{Pose-graph and relocalisation method}
+
+For each keyframe $i$, a coloured point cloud is constructed from calibrated RGB-D and downsampled to 5\,cm. Consecutive keyframes are registered using point-to-plane ICP with a 10\,cm correspondence radius. A possible loop $(i,j)$ from the saved trajectory must be within 45\,cm, separated by at least 30 frames, and differ by less than $40^\circ$. It is inserted only when ICP fitness is at least 0.35 and inlier RMSE is at most 5.5\,cm. Open3D robust pose-graph optimisation then distributes the accepted constraints, after which rotation SLERP and translation interpolation transfer corrections from keyframes to every frame.
+
+ArUco constraints are deliberately conservative. A marker ID is not inserted directly as a loop edge. It only supplies a metric translation initialisation from depth. The full scene clouds must then obtain ICP fitness at least 0.15 and RMSE at most 5.5\,cm. This lower fitness threshold is appropriate for marker revisits with partial field-of-view overlap; marker identity supplies the missing loop evidence. Slow adjacent video frames are bucketed so that a visible marker sequence does not become overweighted.
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{RS1/trajectory_comparison_color.png}
+\captionof{figure}{RS1 saved, RGB-D-refined, and marker-assisted trajectories.}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{RS2/trajectory_comparison_color.png}
+\captionof{figure}{RS2 trajectories; no non-local marker revisit was available.}
+\end{minipage}
+\end{figure}
+
+Trajectory diagnostics are mixed, as expected without ground truth. RS2's largest translation step decreases from 25.18 to 18.02\,cm and maximum one-frame depth-reprojection disagreement decreases from 5.37 to 4.15\,cm. However, the number of steps above 10\,cm changes from two to three, and loop-end gap does not improve. RS1's marker constraints reduce maximum one-frame reprojection error from the RGB-D-only value of 1.587 to 1.578\,cm but do not improve the final mesh score. The trajectory is therefore not labelled ``ground truth'' or unconditionally improved; its map is selected using the mesh measurements below.
+
+\section{How the TSDF is measured}
+
+Every mesh is loaded into an Open3D raycasting scene. For 30 uniformly sampled recorded camera poses, rays are generated at every eighth image pixel. A valid predicted surface depth $\hat z$ is compared with the recorded RealSense depth $z$ over 0.1--3.0\,m. The report records:
+
+\begin{itemize}
+\item coverage: valid mesh hits divided by valid measured-depth samples;
+\item median and 90th-percentile absolute error $|\hat z-z|$;
+\item fractions of comparisons within 2\,cm and within 5\,cm;
+\item mesh vertices and triangles as complexity indicators only.
+\end{itemize}
+
+This is a reconstruction self-consistency test, not an absolute accuracy test. Most evaluation views also contribute to fusion, and the existing mesh has no recorded build manifest. Results therefore support comparison on the present data but cannot replace held-out laser scans, motion-capture poses, or a CAD ground-truth mesh.
+
+\section{TSDF results}
+
+\begin{table}[H]
+\centering
+\caption{RS1 mesh comparison. Bold identifies the recommended current-data result.}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Variant & Median & P90 & Within 2\,cm & Within 5\,cm & Coverage & Triangles \\
+\midrule
+Existing output & 2.228 & 6.365 & 45.50\% & 84.16\% & 98.47\% & 641,140 \\
+Filtered, existing poses & 2.117 & 5.848 & 47.53\% & 86.42\% & 97.29\% & 288,247 \\
+\good{Filtered, RGB-D refined} & \good{1.412} & \good{4.683} & \good{63.88\%} & \good{91.13\%} & 97.34\% & 280,673 \\
+Filtered, RGB-D+ArUco & 1.460 & 4.700 & 62.93\% & 91.06\% & 97.35\% & 277,981 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{RS2 mesh comparison. The ArUco row equals RGB-D-only because no marker loop was available.}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Variant & Median & P90 & Within 2\,cm & Within 5\,cm & Coverage & Triangles \\
+\midrule
+Existing output & 2.073 & 13.457 & 48.75\% & 77.27\% & 97.30\% & 770,780 \\
+Filtered, existing poses & 1.890 & 6.688 & 52.17\% & 83.80\% & 96.04\% & 310,718 \\
+\good{Filtered, RGB-D refined} & \good{1.554} & \good{5.625} & \good{58.98\%} & \good{87.81\%} & 96.29\% & 303,912 \\
+Filtered, RGB-D+ArUco & 1.554 & 5.625 & 58.98\% & 87.81\% & 96.29\% & 303,912 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{RS1/existing_topdown_color.png}
+\captionof{figure}{RS1 existing TSDF.}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{RS1/filtered_refined_poses_topdown_color.png}
+\captionof{figure}{RS1 recommended TSDF.}
+\end{minipage}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{RS2/existing_topdown_color.png}
+\captionof{figure}{RS2 existing TSDF.}
+\end{minipage}\hfill
+\begin{minipage}{0.49\textwidth}
+\includegraphics[width=\linewidth]{RS2/filtered_refined_poses_topdown_color.png}
+\captionof{figure}{RS2 recommended TSDF.}
+\end{minipage}
+\end{figure}
+
+The much lower vertex and triangle counts come from stricter observation weight, depth limits, edge cleaning and disconnected-component removal. Fewer triangles are not automatically better; the depth agreement and coverage columns are the decision criteria. The recommended maps retain approximately 97.3\% and 96.3\% sampled-view coverage while substantially improving depth agreement.
+
+\section{Feature extraction and matching results}
+
+The same 36 pairs (24 local and 12 revisit pairs across the two sessions) were evaluated for each method. Keypoints in the first frame were lifted into the saved world frame using depth, matched into the second frame, and passed through RANSAC PnP. A pair is counted successful at 15 or more PnP inliers. Dense RGB-D ICP provides a local geometric reference, not independent ground truth.
+
+\begin{table}[H]
+\centering
+\caption{Overall feature and matcher ablation.}
+\small
+\begin{tabular}{lrrrrrr}
+\toprule
+Method & Pairs & Matches & PnP inliers & Success & ICP disagreement & CPU time \\
+\midrule
+ORB & 36 & 567 & 369.5 & 86.1\% & 2.155\,cm & 0.130\,s \\
+SIFT & 36 & 225 & 144.5 & 88.9\% & \good{1.781\,cm} & \good{0.133\,s} \\
+SuperPoint+LightGlue & 36 & 503 & 346.0 & \good{100.0\%} & 2.282\,cm & 1.553\,s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Why SuperPoint+LightGlue is useful: local pairs are easy for all methods, while revisits separate them.}
+\small
+\begin{tabular}{llrrrr}
+\toprule
+Method & Pair type & Median matches & Median inliers & Success & Median time \\
+\midrule
+ORB & Local & 667.0 & 443.0 & 100.0\% & 0.124\,s \\
+ORB & Revisit & 52.0 & 19.0 & 58.3\% & 0.154\,s \\
+SIFT & Local & 306.5 & 172.0 & 100.0\% & 0.131\,s \\
+SIFT & Revisit & 82.5 & 25.5 & 66.7\% & 0.171\,s \\
+SuperPoint+LightGlue & Local & 588.0 & 421.5 & 100.0\% & 1.639\,s \\
+SuperPoint+LightGlue & Revisit & 168.5 & 105.0 & \good{100.0\%} & 1.382\,s \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The recommended use is therefore hybrid: keep ORB or SIFT for high-rate neighbouring-frame odometry, and invoke SuperPoint+LightGlue for difficult relocalisation or loop candidates. Replacing every feature operation with the learned matcher would spend much more CPU without improving the measured local pose disagreement.
+
+\section{What could not be completed from the current data}
+
+\begin{itemize}
+\item \textbf{IMU fusion:} impossible retrospectively because no inertial stream, timestamps, noise model, or camera--IMU calibration was recorded. Future sessions should record synchronised gyro and accelerometer data and calibrate the rigid transform before using RTAB-Map/VIO gravity and motion priors.
+\item \textbf{Absolute map accuracy:} no laser scan, CAD reference, AprilTag survey, or motion-capture trajectory is available. Current figures measure internal depth consistency only.
+\item \textbf{Native RTAB-Map feature substitution:} the current RTAB-Map executables are absent, and a saved database alone cannot reproduce an alternative front end. SuperPoint+LightGlue was therefore tested as an external relocalisation front end. Integrating it directly into RTAB-Map requires a custom feature plug-in or an external odometry/loop-closure node.
+\item \textbf{Marker benefit on RS2:} the markers are visible, but the session does not revisit them after a sufficiently separated interval, so they cannot form a non-local loop constraint.
+\end{itemize}
+
+\section{Recommendation}
+
+For the present RS1 and RS2 recordings, use the RGB-D-refined, quality-filtered meshes as the primary deliverables. Keep the ArUco code enabled as an optional verified loop source, but accept it only when the final TSDF score improves; it did not win here. Use SuperPoint+LightGlue selectively for revisit/relocalisation candidates and a classical feature method for the high-rate path. The next capture should add synchronised IMU and a surveyed marker board visible at the start, middle and end of every run; that is the shortest route to stronger observability and an independent alignment check.
+
+\section{Reproduction and output files}
+
+The complete benchmark is reproduced with:
+
+\begin{verbatim}
+source .venv/bin/activate
+python scripts/run_real_mapping_experiments.py --learned
+\end{verbatim}
+
+Important outputs are:
+
+\begin{itemize}
+\item \texttt{results/real\_mapping\_experiments/summary.json}: complete aggregate metrics;
+\item \texttt{results/real\_mapping\_experiments/feature\_pairs.csv}: per-pair feature evidence;
+\item \texttt{results/real\_mapping\_experiments/RS*/metrics.json}: per-session evidence;
+\item \texttt{results/real\_mapping\_experiments/RS*/filtered\_refined\_poses.ply}: recommended maps;
+\item \texttt{results/real\_mapping\_experiments/RS*/poses\_rgbd\_refined.npy}: recommended trajectories.
+\end{itemize}
+
+The principal implementation files are:
+
+\begin{itemize}
+\item \texttt{src/lifelong/mapping/real\_refinement.py};
+\item \texttt{src/lifelong/mapping/tsdf.py};
+\item \texttt{src/lifelong/localisation/models.py};
+\item \texttt{scripts/run\_real\_mapping\_experiments.py}.
+\end{itemize}
+
+\end{document}
