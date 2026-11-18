@@ -30,3 +30,4 @@ dist/
 # Smoke test outputs
 smoke_*.png
 *.tar.gz
+tmp/

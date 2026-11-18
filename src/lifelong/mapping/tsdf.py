@@ -8,6 +8,7 @@ from __future__ import annotations
 import json
 import os
 from dataclasses import dataclass
+from collections.abc import Iterable
 
 import cv2
 import numpy as np
@@ -75,10 +76,16 @@ def integrate_session(
     cfg: TSDFConfig = TSDFConfig(),
     poses_file: str = "poses.npy",
     show_progress: bool = True,
+    frame_indices: Iterable[int] | None = None,
 ) -> o3d.t.geometry.VoxelBlockGrid:
-    """Fuse all RGB-D frames of a session into an Open3D Tensor VoxelBlockGrid."""
+    """Fuse RGB-D frames of a session into an Open3D Tensor VoxelBlockGrid.
+
+    ``frame_indices`` can restrict integration to frames that passed an external
+    quality check.  This is useful for real recordings where a single bad SLAM
+    pose otherwise writes a duplicated wall permanently into the TSDF.
+    """
     K_t = load_intrinsic_tensor(os.path.join(session_dir, "intrinsics.json"))
-    poses_path = os.path.join(session_dir, poses_file)
+    poses_path = poses_file if os.path.isabs(poses_file) else os.path.join(session_dir, poses_file)
     if not os.path.exists(poses_path) and poses_file == "poses.npy":
         poses_path = os.path.join(session_dir, "rtabmap_poses.npy")
     poses_c2w = np.load(poses_path)
@@ -94,7 +101,11 @@ def integrate_session(
         device=o3c.Device("CPU:0"),
     )
 
-    frame_indices = range(0, len(poses_c2w), cfg.every_k_frames)
+    if frame_indices is None:
+        frame_indices = range(0, len(poses_c2w), cfg.every_k_frames)
+    else:
+        frame_indices = [int(i) for i in frame_indices
+                         if 0 <= int(i) < len(poses_c2w) and int(i) % cfg.every_k_frames == 0]
     iterator = tqdm(frame_indices, desc=f"TSDF [{os.path.basename(session_dir)}]") if show_progress else frame_indices
 
     for i in iterator:
