@@ -97,6 +97,8 @@ def main():
     ap.add_argument("--features", default="superpoint")
     ap.add_argument("--matcher", default="lightglue")
     ap.add_argument("--no-icp", action="store_true")
+    ap.add_argument("--ref-poses", help="reference pose file, e.g. poses_rgbd_refined.npy (default rtabmap_poses.npy)")
+    ap.add_argument("--query-poses", help="query session's own pose file (default rtabmap_poses.npy)")
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     a = ap.parse_args()
     torch.set_num_threads(os.cpu_count() or 4)
@@ -108,10 +110,10 @@ def main():
     Kq = json.load(open(os.path.join(qry, "intrinsics.json")))
     Kmat = K_matrix(Kq)  # PnP uses the query camera's intrinsics
     salad, matcher = Salad(a.device), Matcher(a.device, 1024, a.features, a.matcher)
-    db = L.build_db(ref, a.db_every, salad, matcher, K, a.features, dmax=a.dmax)
+    db = L.build_db(ref, a.db_every, salad, matcher, K, a.features, dmax=a.dmax, poses_file=a.ref_poses)
     kf_depth = lambda c: L.load_frame(ref, db["ids"][c])[1]  # noqa: E731
 
-    P_own, valid = load_poses(qry)  # query session's own RTAB-Map poses
+    P_own, valid = load_poses(qry, a.query_poses)  # query session's own poses (its own frame)
     cand = np.nonzero(valid)[0]
     frames = sorted(set([int(cand[0])] + [int(cand[i]) for i in np.linspace(0, len(cand) - 1, a.spread + 1)[1:].astype(int)]))
     rows, Ts, idx_acc = [], [], []
@@ -149,8 +151,8 @@ def main():
     from lifelong.change.detect import surface_points
     scfg = {"surface": "tsdf", "voxel_size": 0.02, "depth_max": 3.5, "weight_threshold": 3.0, "tsdf_every": 2}
     cache = os.path.join("results", "change", "cache")
-    p_ref, _ = surface_points(ref, scfg, cache)
-    p_qry, _ = surface_points(qry, scfg, cache)
+    p_ref, _ = surface_points(ref, scfg, cache, a.ref_poses)
+    p_qry, _ = surface_points(qry, scfg, cache, a.query_poses)
     if not a.no_icp:
         T_icp, fit, rmse = icp_refine(p_qry, p_ref, T_cons)
         dmove, drot = transform_gap(T_icp, T_cons, traj)
@@ -159,7 +161,8 @@ def main():
 
     aligned = np.full_like(P_own, np.nan)
     aligned[valid] = T_final @ P_own[valid]
-    np.save(os.path.join(qry, f"poses_in_{a.ref}.npy"), aligned)
+    out_name = f"poses_in_{a.ref}{'_' + os.path.splitext(os.path.basename(a.query_poses))[0] if a.query_poses else ''}.npy"
+    np.save(os.path.join(qry, out_name), aligned)
 
     tilt_c, tilt_f = gravity_tilt_deg(T_cons), gravity_tilt_deg(T_final)
     summary = {
@@ -172,7 +175,7 @@ def main():
         "T_ref_from_query": T_final.tolist(), "T_consensus": T_cons.tolist(),
         "median_time_s": float(np.median([r["time_s"] for r in rows])), "rows": rows,
     }
-    tag = f"{a.query}_to_{a.ref}"
+    tag = f"{a.query}_to_{a.ref}" + ("_" + os.path.splitext(os.path.basename(a.ref_poses))[0] if a.ref_poses else "")
     with open(os.path.join(OUT, f"align_{tag}.json"), "w") as f:
         json.dump(summary, f, indent=2)
 
@@ -201,7 +204,7 @@ def main():
     topdown_png(os.path.join(OUT, f"align_{tag}.png"), p_ref, q_before, q_after,
                 f"{a.query} aligned to {a.ref}: grey = {a.ref} surface, orange = {a.query} surface")
     print("\n" + "\n".join(lines))
-    print(f"\nwrote {qry}/poses_in_{a.ref}.npy and {OUT}/align_{tag}.{{json,md,png}}")
+    print(f"\nwrote {qry}/{out_name} and {OUT}/align_{tag}.{{json,md,png}}")
 
 
 if __name__ == "__main__":

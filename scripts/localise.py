@@ -61,8 +61,10 @@ def build_db(sess, every, salad, matcher, K, features="superpoint", dmax=8.0, po
     cache = os.path.join(CACHE)
     os.makedirs(cache, exist_ok=True)
     dtag = "" if dmax == 8.0 else f"_d{dmax:g}"
-    salad_path = os.path.join(cache, f"salad_{name}_every{every}.npy")
-    feat_path = os.path.join(cache, f"feats_{name}_every{every}_{features}{dtag}.pt")
+    # 3D keypoints are lifted with the poses, and untracked frames are skipped, so both caches depend on the pose file
+    ptag = "" if not poses_file else "_" + os.path.splitext(os.path.basename(poses_file))[0]
+    salad_path = os.path.join(cache, f"salad_{name}_every{every}{ptag}.npy")
+    feat_path = os.path.join(cache, f"feats_{name}_every{every}_{features}{dtag}{ptag}.pt")
     poses, valid_pose = load_poses(sess, poses_file)
     ids = [i for i in range(0, len(poses), every) if valid_pose[i]]
     db = {"session": name, "ids": ids, "poses": poses[ids], "features": features}
