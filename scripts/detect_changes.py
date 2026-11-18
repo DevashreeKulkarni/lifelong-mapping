@@ -22,7 +22,8 @@ import yaml
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
 from lifelong.change.detect import (  # noqa: E402
-    changed_mask, cluster, confirmed_surface, describe, metrics, size_class, visibility_votes)
+    changed_mask, cluster, confirmed_surface, describe, floor_height, grow_objects, metrics, size_class,
+    visibility_votes)
 
 OUT = os.path.join("results", "change")
 
@@ -35,21 +36,34 @@ def parse_set(items):
     return out
 
 
-def detect(ref, qry, cfg, cache):
+def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None):
     t0 = time.time()
-    p_ref, c_ref, n_ref_raw = confirmed_surface(ref, cfg, cache)
-    p_qry, _, n_qry_raw = confirmed_surface(qry, cfg, cache)
+    p_ref, c_ref, n_ref_raw = confirmed_surface(ref, cfg, cache, ref_poses)
+    p_qry, _, n_qry_raw = confirmed_surface(qry, cfg, cache, qry_poses)
     t1 = time.time()
-    f_r, o_r = visibility_votes(p_ref, qry, cfg)     # reference points seen through by the query -> removed
-    f_q, o_q = visibility_votes(p_qry, ref, cfg)     # query points seen through by the reference -> added
+    f_r, o_r = visibility_votes(p_ref, qry, cfg, qry_poses)   # reference points seen through by the query -> removed
+    f_q, o_q = visibility_votes(p_qry, ref, cfg, ref_poses)   # query points seen through by the reference -> added
     removed = changed_mask(f_r, o_r, cfg)
     added = changed_mask(f_q, o_q, cfg)
     t2 = time.time()
     clusters = []
     for kind, pts, m in (("removed", p_ref, removed), ("added", p_qry, added)):
         sub = pts[m]
-        for idx in cluster(sub, cfg):
-            clusters.append(describe(sub, idx, kind))
+        full = np.nonzero(m)[0]
+        seeds = [full[idx] for idx in cluster(sub, cfg)]  # changed-point clusters, as indices into pts
+        if cfg.get("grow", False) and seeds:
+            # removed objects are grown in the reference surface, added objects in the query surface
+            for region, parts, grew in grow_objects(pts, seeds, floor_height(pts), cfg):
+                c = describe(pts, region, kind)
+                c["fragments"] = len(parts)
+                c["changed_points"] = int(sum(len(p) for p in parts))
+                c["grown"] = bool(grew)
+                clusters.append(c)
+        else:
+            for s in seeds:
+                c = describe(pts, s, kind)
+                c["fragments"], c["changed_points"], c["grown"] = 1, int(len(s)), False
+                clusters.append(c)
     info = {"ref_points": len(p_ref), "query_points": len(p_qry), "ref_points_raw": n_ref_raw,
             "query_points_raw": n_qry_raw, "removed_points": int(removed.sum()),
             "added_points": int(added.sum()), "t_surface": t1 - t0, "t_visibility": t2 - t1,
@@ -103,6 +117,8 @@ def main():
     ap.add_argument("--query", nargs="+", default=["S1b", "S2", "S3"])
     ap.add_argument("--config", default="configs/change.yaml")
     ap.add_argument("--set", action="append", help="override a config value, e.g. --set min_ratio=0.7")
+    ap.add_argument("--ref-poses", help="pose file of the reference session (default poses.npy, else rtabmap_poses.npy)")
+    ap.add_argument("--query-poses", help="pose file of the query sessions in the reference frame, e.g. poses_in_RS1.npy")
     a = ap.parse_args()
 
     cfg = yaml.safe_load(open(a.config))
@@ -115,8 +131,9 @@ def main():
     rows = []
     for q in a.query:
         qs = os.path.join(a.root, q)
-        gts = json.load(open(os.path.join(qs, "gt_changes.json")))
-        clusters, ref_map, changed, info = detect(ref, qs, cfg, cache)
+        gt_path = os.path.join(qs, "gt_changes.json")
+        gts = json.load(open(gt_path)) if os.path.exists(gt_path) else []
+        clusters, ref_map, changed, info = detect(ref, qs, cfg, cache, a.ref_poses, a.query_poses)
         m = metrics(clusters, gts, cfg["match_margin"])
         with open(os.path.join(OUT, f"changes_{q}.json"), "w") as f:
             json.dump({"ref": a.ref, "query": q, "config": cfg, "info": info, "metrics": m,
@@ -131,8 +148,10 @@ def main():
               f"changed points: removed {info['removed_points']:,}, added {info['added_points']:,}  "
               f"({info['t_total']:.0f}s)")
         for c in sorted(clusters, key=lambda c: -c["num_points"]):
+            grow = (f"  [grown from {c['fragments']} fragment(s), {c['changed_points']} changed pts]"
+                    if c.get("grown") else "")
             print(f"  {c['type']:<8} {c['num_points']:6d} pts  size {c['largest_side']:.2f} m  "
-                  f"centroid {np.round(c['centroid'], 2).tolist()}  -> {c['match'] or 'FALSE POSITIVE'}")
+                  f"centroid {np.round(c['centroid'], 2).tolist()}  -> {c['match'] or 'FALSE POSITIVE'}{grow}")
         for g in gts:
             print(f"  GT {g['type']:<8} {g['object']:<40} [{size_class(g)}]  "
                   f"{'found' if g['object'] not in m['missed'] else 'MISSED'}")
@@ -141,7 +160,7 @@ def main():
         else:
             print(f"  false alarms: {m['clusters']}")
 
-    lines = [f"# Change detection vs {a.ref} (simulation)", "",
+    lines = [f"# Change detection vs {a.ref}", "",
              "| Pair | Detections | Correct | False | GT changes | Found | Precision | Recall | F1 | "
              "Recall small | Recall medium | Recall large |",
              "|---|---|---|---|---|---|---|---|---|---|---|---|"]

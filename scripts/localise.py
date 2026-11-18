@@ -4,10 +4,12 @@
   python scripts/localise.py --db S1 --query S2 --spread 10 --top-k 3        # quicker run
   python scripts/localise.py --db S1 --query S1b S2 S3 --brute-force          # also brute-force the cold-start frames
   python scripts/localise.py --query S1b S2 S3 --no-plain                      # only the depth-checked variant (faster)
+  python scripts/localise.py --features aliked --matcher lightglue --tag aliked_lg --no-plain   # other local features
 
 Pipeline per query frame:
   1. SALAD descriptor -> top-k most similar keyframes of the reference session.
-  2. SuperPoint + LightGlue matches between the query and each candidate keyframe.
+  2. Local feature matches (default SuperPoint + LightGlue; see --features / --matcher) between the query and
+     each candidate keyframe.
   3. Matched keyframe keypoints lifted to 3D world points with the keyframe's depth and ground-truth pose.
   4. PnP + RANSAC on (3D world point, 2D query pixel) for each candidate.
   5. Depth check: place the query's own depth in the world with each candidate pose and compare it with the
@@ -16,8 +18,9 @@ Pipeline per query frame:
   6. Compare with the query's ground-truth pose: success, wrong pose, or refused.
 
 Queries per session: frame 0 (cold start, nothing seen before) + `--spread` evenly spaced frames.
-Outputs in results/localisation/: <query>.csv per session, summary.md, failures/*.png
-The keyframe database (descriptors + features) is cached in results/localisation/cache/.
+Outputs in results/localisation/[<tag>/]: <query>.csv per session, summary.md, summary.json, failures/*.png
+The keyframe database is cached in results/localisation/cache/ (SALAD descriptors once per reference session,
+local features once per feature type).
 """
 from __future__ import annotations
 
@@ -34,10 +37,12 @@ import torch
 from PIL import Image
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src"))
+from lifelong.common.session import load_poses  # noqa: E402
 from lifelong.localisation.geometry import (  # noqa: E402
     K_matrix, depth_consistency, lift_keypoints, pnp, pose_error)
 
 OUT = os.path.join("results", "localisation")
+CACHE = os.path.join("results", "localisation", "cache")
 
 
 def load_frame(sess, i):
@@ -46,31 +51,55 @@ def load_frame(sess, i):
     return rgb, depth
 
 
-def build_db(sess, every, salad, matcher, K):
+def build_db(sess, every, salad, matcher, K, features="superpoint", dmax=8.0, poses_file=None):
+    """Keyframe database: SALAD descriptors (shared by all feature types) + local features and their 3D points.
+
+    Poses come from poses.npy (simulation) or rtabmap_poses.npy (real); untracked frames are skipped.
+    dmax: keypoints with depth beyond this are not lifted to 3D (real depth gets noisy far away).
+    """
     name = os.path.basename(os.path.normpath(sess))
-    path = os.path.join(OUT, "cache", f"db_{name}_every{every}.pt")
-    if os.path.exists(path):
-        print(f"[db] loading cached database {path}")
-        return torch.load(path, weights_only=False)
-    poses = np.load(os.path.join(sess, "poses.npy"))
-    ids = list(range(0, len(poses), every))
-    db = {"session": name, "ids": ids, "desc": [], "feats": [], "xyz": [], "valid": []}
+    cache = os.path.join(CACHE)
+    os.makedirs(cache, exist_ok=True)
+    dtag = "" if dmax == 8.0 else f"_d{dmax:g}"
+    salad_path = os.path.join(cache, f"salad_{name}_every{every}.npy")
+    feat_path = os.path.join(cache, f"feats_{name}_every{every}_{features}{dtag}.pt")
+    poses, valid_pose = load_poses(sess, poses_file)
+    ids = [i for i in range(0, len(poses), every) if valid_pose[i]]
+    db = {"session": name, "ids": ids, "poses": poses[ids], "features": features}
+
+    have_salad = os.path.exists(salad_path)
+    have_feats = os.path.exists(feat_path)
+    if have_feats:
+        print(f"[db] loading cached {features} features {feat_path}")
+        db.update(torch.load(feat_path, weights_only=False))
+    if have_salad:
+        print(f"[db] loading cached SALAD descriptors {salad_path}")
+        db["desc"] = np.load(salad_path)
+    if have_salad and have_feats:
+        return db
+
     t0 = time.time()
+    desc, feats, xyzs, valids = [], [], [], []
     for n, i in enumerate(ids):
         rgb, depth = load_frame(sess, i)
-        db["desc"].append(salad(rgb))
-        f = matcher.extract(rgb)
-        xyz, valid = lift_keypoints(f["keypoints"].numpy(), depth, K, poses[i])
-        db["feats"].append(f)
-        db["xyz"].append(xyz.astype(np.float32))
-        db["valid"].append(valid)
+        if not have_salad:
+            desc.append(salad(rgb))
+        if not have_feats:
+            f = matcher.extract(rgb)
+            xyz, valid = lift_keypoints(f["keypoints"].numpy(), depth, K, poses[i], dmax=dmax)
+            feats.append(f)
+            xyzs.append(xyz.astype(np.float32))
+            valids.append(valid)
         if n % 20 == 0:
             print(f"[db] keyframe {n + 1}/{len(ids)}  ({time.time() - t0:.0f}s)")
-    db["desc"] = np.stack(db["desc"])
-    db["poses"] = poses[ids]
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    torch.save(db, path)
-    print(f"[db] {len(ids)} keyframes in {time.time() - t0:.0f}s -> {path}")
+    if not have_salad:
+        db["desc"] = np.stack(desc)
+        np.save(salad_path, db["desc"])
+    if not have_feats:
+        part = {"feats": feats, "xyz": xyzs, "valid": valids}
+        torch.save(part, feat_path)
+        db.update(part)
+    print(f"[db] {len(ids)} keyframes in {time.time() - t0:.0f}s")
     return db
 
 
@@ -165,17 +194,27 @@ def main():
     ap.add_argument("--r-thr", type=float, default=5.0, help="success threshold, degrees")
     ap.add_argument("--n-failures", type=int, default=3)
     ap.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
+    ap.add_argument("--features", default="superpoint", help="superpoint | aliked | disk | sift | orb")
+    ap.add_argument("--matcher", default="lightglue", help="lightglue | nn (nearest neighbour + ratio test)")
+    ap.add_argument("--max-kpts", type=int, default=1024)
+    ap.add_argument("--tag", default="", help="write results to results/localisation/<tag>/ instead")
     a = ap.parse_args()
+
+    global OUT
+    if a.tag:
+        OUT = os.path.join("results", "localisation", a.tag)
 
     torch.set_num_threads(os.cpu_count() or 4)
     from lifelong.localisation.models import Matcher, Salad
     print(f"device: {a.device}")
-    salad, matcher = Salad(a.device), Matcher(a.device)
+    salad = Salad(a.device)
+    matcher = Matcher(a.device, a.max_kpts, a.features, a.matcher)
+    print(f"local features: {a.features} + {a.matcher}, max {a.max_kpts} keypoints")
 
     db_sess = os.path.join(a.root, a.db)
     K = json.load(open(os.path.join(db_sess, "intrinsics.json")))
     Kmat = K_matrix(K)
-    db = build_db(db_sess, a.db_every, salad, matcher, K)
+    db = build_db(db_sess, a.db_every, salad, matcher, K, a.features)
     os.makedirs(os.path.join(OUT, "failures"), exist_ok=True)
     kf_depth_fn = lambda c: load_frame(db_sess, db["ids"][c])[1]  # noqa: E731
 
@@ -235,12 +274,15 @@ def main():
     lines = [f"# Relocalisation in {a.db} (simulation, ground-truth poses)", "",
              f"Keyframes: every {a.db_every} frames of {a.db} ({len(db['ids'])}). Top-k = {a.top_k}, "
              f"min inliers = {a.min_inliers}, depth check: consistency >= {a.min_consistency}. "
-             f"Success = within {a.t_thr * 100:.0f} cm and {a.r_thr:.0f} deg. Device: {a.device}.", "",
+             f"Success = within {a.t_thr * 100:.0f} cm and {a.r_thr:.0f} deg. Device: {a.device}. "
+             f"Local features: {a.features} + {a.matcher} (max {a.max_kpts} keypoints).", "",
              "| Session | Queries | Method | Success % | Wrong pose % | Refused % | Median t err (cm) | "
              "Median R err (deg) | Retrieval-only success % | Median time (s) |",
              "|---|---|---|---|---|---|---|---|---|---|"]
     every = [r for rows in all_rows.values() for r in rows]
     groups = [(q, rows) for q, rows in all_rows.items()] + ([("**All**", every)] if len(all_rows) > 1 else [])
+    summary = {"features": a.features, "matcher": a.matcher, "max_kpts": a.max_kpts, "db": a.db,
+               "min_consistency": a.min_consistency, "rows": []}
     for qname, rows in groups:
         for meth in methods:
             for label, kind in (("all", None), ("cold start", "cold")):
@@ -250,6 +292,8 @@ def main():
                 s = stats(rs)
                 if s is None:
                     continue
+                summary["rows"].append({"session": qname.strip("*"), "queries": label, "method": meth,
+                                        **{k: float(v) for k, v in s.items()}})
                 lines.append(f"| {qname} | {label} ({s['n']}) | {meth} | {s['success']:.0f} | {s['wrong']:.0f} | "
                              f"{s['refused']:.0f} | {s['med_t_cm']:.1f} | {s['med_r_deg']:.2f} | "
                              f"{s['ret_success']:.0f} | {s['med_time']:.1f} |")
@@ -261,8 +305,10 @@ def main():
               "Simulation has no sensor noise and exact keyframe poses, so these numbers are an upper bound."]
     with open(os.path.join(OUT, "summary.md"), "w") as f:
         f.write("\n".join(lines) + "\n")
+    with open(os.path.join(OUT, "summary.json"), "w") as f:
+        json.dump(summary, f, indent=2)
     print("\n" + "\n".join(lines))
-    print(f"\nwrote {OUT}/summary.md, per-session CSVs and failures/")
+    print(f"\nwrote {OUT}/summary.md, summary.json, per-session CSVs and failures/")
 
 
 if __name__ == "__main__":

@@ -26,5 +26,13 @@ dilate: 1                # grid cells of dilation before labelling (bridges gaps
 min_cluster_points: 150  # drop smaller clusters (noise)
 min_cluster_extent: 0.10 # m: drop clusters whose largest side is smaller than this
 
+# Seed and grow: grow each changed-point cluster to the whole object (fixes fragments from small moves)
+grow: true
+grow_voxel: 0.03         # m: connectivity grid; gaps wider than ~2 cells separate objects
+grow_margin: 0.5         # m: growth window around the seed's box
+floor_cut: 0.05          # m: points this close to the floor are not grown into
+max_object_extent: 2.0   # m: if the grown region is bigger (leaked into a wall), keep the seed alone
+merge_footprint: 0.5     # merge same-type objects whose floor footprints overlap by this share (seat above base)
+
 # Scoring
 match_margin: 0.10       # m: centroid must lie inside the GT box grown by this

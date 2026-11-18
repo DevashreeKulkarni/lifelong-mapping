@@ -24,13 +24,30 @@ import numpy as np
 from PIL import Image
 from scipy import ndimage
 
+from lifelong.common.session import load_poses
+
 # --------------------------------------------------------------------------- surfaces
 
 
-def surface_points(session: str, cfg: dict, cache_dir: str | None = None):
-    """(positions (N,3), colours (N,3) uint8) of the session's surface, from the TSDF or raw depth."""
-    name = os.path.basename(os.path.normpath(session))
-    key = f"{cfg['surface']}_v{int(cfg['voxel_size'] * 1000)}mm_e{cfg['tsdf_every']}"
+def _pkey(poses_file):
+    return "" if not poses_file else "_" + os.path.splitext(os.path.basename(poses_file))[0]
+
+
+def _sname(session):
+    """Session name for cache files, unique per folder (two roots can both contain e.g. 'A')."""
+    import hashlib
+    full = os.path.abspath(session)
+    return f"{os.path.basename(os.path.normpath(full))}_{hashlib.md5(full.encode()).hexdigest()[:6]}"
+
+
+def surface_points(session: str, cfg: dict, cache_dir: str | None = None, poses_file: str | None = None):
+    """(positions (N,3), colours (N,3) uint8) of the session's surface, from the TSDF or raw depth.
+
+    poses_file: which pose file of the session to fuse with (default: poses.npy, else rtabmap_poses.npy).
+    """
+    name = _sname(session)
+    key = (f"{cfg['surface']}_v{int(cfg['voxel_size'] * 1000)}mm_e{cfg['tsdf_every']}"
+           f"_d{int(cfg['depth_max'] * 100)}{_pkey(poses_file)}")
     path = os.path.join(cache_dir, f"surface_{name}_{key}.npz") if cache_dir else None
     if path and os.path.exists(path):
         z = np.load(path)
@@ -40,7 +57,10 @@ def surface_points(session: str, cfg: dict, cache_dir: str | None = None):
         tcfg = TSDFConfig(voxel_size=cfg["voxel_size"], depth_max=cfg["depth_max"],
                           weight_threshold=cfg["weight_threshold"], every_k_frames=cfg["tsdf_every"],
                           block_count=cfg.get("block_count", 10000))
-        vbg = integrate_session(session, cfg=tcfg)
+        if poses_file:
+            vbg = integrate_session(session, cfg=tcfg, poses_file=poses_file)
+        else:
+            vbg = integrate_session(session, cfg=tcfg)
         pcd = vbg.extract_point_cloud(weight_threshold=cfg["weight_threshold"])
         pos = pcd.point.positions.numpy().astype(np.float32)
         try:
@@ -52,18 +72,20 @@ def surface_points(session: str, cfg: dict, cache_dir: str | None = None):
         _, keep = np.unique(np.floor(pos / cfg["voxel_size"]).astype(np.int64), axis=0, return_index=True)
         pos, col = pos[keep], col[keep]
     else:  # raw back-projected depth, voxel-downsampled (no Open3D needed; used for tests)
-        pos, col = _backproject_session(session, cfg["voxel_size"], cfg["depth_max"], cfg["tsdf_every"])
+        pos, col = _backproject_session(session, cfg["voxel_size"], cfg["depth_max"], cfg["tsdf_every"], poses_file)
     if path:
         os.makedirs(cache_dir, exist_ok=True)
         np.savez_compressed(path, pos=pos, col=col)
     return pos, col
 
 
-def _backproject_session(session, voxel, depth_max, every, stride=2):
+def _backproject_session(session, voxel, depth_max, every, poses_file=None, stride=2):
     K = json.load(open(os.path.join(session, "intrinsics.json")))
-    poses = np.load(os.path.join(session, "poses.npy"))
+    poses, valid = load_poses(session, poses_file)
     P, C = [], []
     for i in range(0, len(poses), every):
+        if not valid[i]:
+            continue
         d = _depth(session, i)
         rgb = np.asarray(Image.open(os.path.join(session, "rgb", f"{i:06d}.png")).convert("RGB"))
         v, u = np.mgrid[0:d.shape[0]:stride, 0:d.shape[1]:stride]
@@ -85,16 +107,18 @@ def _depth(session, i):
 # --------------------------------------------------------------------------- visibility test
 
 
-def visibility_votes(pts: np.ndarray, other: str, cfg: dict):
+def visibility_votes(pts: np.ndarray, other: str, cfg: dict, poses_file: str | None = None):
     """For each point, count frames of the `other` session that saw through it (free) or saw it (occupied)."""
     K = json.load(open(os.path.join(other, "intrinsics.json")))
-    poses = np.load(os.path.join(other, "poses.npy"))
+    poses, valid = load_poses(other, poses_file)
     n = len(pts)
     free = np.zeros(n, np.int32)
     occ = np.zeros(n, np.int32)
     kernel = np.ones((3, 3), np.uint8)
     pts = pts.astype(np.float64)
     for i in range(0, len(poses), cfg["vis_every"]):
+        if not valid[i]:
+            continue
         d = _depth(other, i)
         # Conservative depth for the "seen through" test: nearest depth in a 3x3 window, so pixels on
         # an object's silhouette (where the background shows through next to it) don't count as free.
@@ -124,7 +148,7 @@ def changed_mask(free, occ, cfg):
     return (free >= cfg["min_free"]) & (ratio >= cfg["min_ratio"])
 
 
-def confirmed_surface(session: str, cfg: dict, cache_dir: str | None = None):
+def confirmed_surface(session: str, cfg: dict, cache_dir: str | None = None, poses_file: str | None = None):
     """Surface points that the session's own depth images confirm.
 
     TSDF zero crossings are not always on a real surface: thin structures (shelves, table tops, frames)
@@ -134,18 +158,18 @@ def confirmed_surface(session: str, cfg: dict, cache_dir: str | None = None):
     self_max_free_ratio of the frames that saw anything there.
     Returns (positions, colours, number of points before filtering).
     """
-    pos, col = surface_points(session, cfg, cache_dir)
+    pos, col = surface_points(session, cfg, cache_dir, poses_file)
     if not cfg.get("self_filter", True):
         return pos, col, len(pos)
-    name = os.path.basename(os.path.normpath(session))
+    name = _sname(session)
     key = (f"{cfg['surface']}_v{int(cfg['voxel_size'] * 1000)}mm_e{cfg['tsdf_every']}_vis{cfg['vis_every']}"
            f"_m{int(cfg['free_margin'] * 1000)}_o{int(cfg['occ_tol'] * 1000)}"
-           f"_s{cfg['self_min_occ']}_{int(cfg['self_max_free_ratio'] * 100)}")
+           f"_s{cfg['self_min_occ']}_{int(cfg['self_max_free_ratio'] * 100)}_d{int(cfg['depth_max'] * 100)}{_pkey(poses_file)}")
     path = os.path.join(cache_dir, f"confirmed_{name}_{key}.npy") if cache_dir else None
     if path and os.path.exists(path):
         keep = np.load(path)
     else:
-        free, occ = visibility_votes(pos, session, cfg)
+        free, occ = visibility_votes(pos, session, cfg, poses_file)
         seen = free + occ
         ratio = np.divide(free, seen, out=np.ones(len(free)), where=seen > 0)
         keep = (occ >= cfg["self_min_occ"]) & (ratio < cfg["self_max_free_ratio"])
@@ -182,6 +206,98 @@ def cluster(pts: np.ndarray, cfg: dict):
             continue
         out.append(idx)
     return out
+
+
+# --------------------------------------------------------------------------- seed and grow
+
+
+def floor_height(pts: np.ndarray, bin_size: float = 0.02) -> float:
+    """Floor level (y up): the densest horizontal slab among the lowest 30% of surface points."""
+    y = pts[:, 1]
+    low = y[y <= np.percentile(y, 30)]
+    if len(low) == 0:
+        return float(np.min(y))
+    hist, edges = np.histogram(low, bins=np.arange(low.min(), low.max() + 2 * bin_size, bin_size))
+    k = int(np.argmax(hist))
+    return float((edges[k] + edges[k + 1]) / 2)
+
+
+def grow_objects(pts: np.ndarray, seeds: list[np.ndarray], floor_y: float, cfg: dict):
+    """Grow each seed (indices of changed points in `pts`) to the whole object it belongs to.
+
+    A small move only flags the parts of an object that moved into previously empty space, so detections are
+    fragments. Here each fragment is used as a seed: within a window around it (seed box + grow_margin), floor
+    points are dropped, the remaining surface is voxelised (grow_voxel) and split into connected components, and
+    every component that touches the seed is taken as the object. Seeds of the same type whose grown objects share
+    voxels are merged into one object. If growth leaks into large structure (object larger than
+    max_object_extent, e.g. a wall the object touches), the seed alone is kept.
+
+    Returns a list of (grown index array, list of seed indices merged into it, grew: bool).
+    """
+    g, margin, fcut = cfg["grow_voxel"], cfg["grow_margin"], cfg["floor_cut"]
+    max_ext = cfg["max_object_extent"]
+    above = pts[:, 1] > floor_y + fcut
+    grown, vox_sets = [], []
+    for s in seeds:
+        lo = pts[s].min(axis=0) - margin
+        hi = pts[s].max(axis=0) + margin
+        win = np.nonzero(np.all((pts >= lo) & (pts <= hi), axis=1) & above)[0]
+        region, ok = s, False
+        if len(win):
+            ijk = np.floor((pts[win] - lo) / g).astype(np.int64)
+            grid = np.zeros(ijk.max(axis=0) + 1, bool)
+            grid[ijk[:, 0], ijk[:, 1], ijk[:, 2]] = True
+            labels, _ = ndimage.label(grid, structure=ndimage.generate_binary_structure(3, 3))
+            lab = labels[ijk[:, 0], ijk[:, 1], ijk[:, 2]]
+            in_win = np.isin(win, s)
+            seed_labels = np.unique(lab[in_win])
+            seed_labels = seed_labels[seed_labels > 0]
+            # A component that reaches the window's sides or top is part of larger structure (a wall, a long
+            # counter the object touches): don't grow into it.
+            top = np.floor((hi - lo) / g).astype(np.int64)  # last cell index of the window itself
+            keep = []
+            for L in seed_labels:
+                cell = ijk[lab == L]
+                edge = (cell[:, 0].min() <= 0 or cell[:, 2].min() <= 0 or cell[:, 0].max() >= top[0]
+                        or cell[:, 2].max() >= top[2] or cell[:, 1].max() >= top[1])
+                if not edge:
+                    keep.append(L)
+            cand = win[np.isin(lab, keep)] if keep else np.zeros(0, np.int64)
+            if len(cand):
+                ext = pts[cand].max(axis=0) - pts[cand].min(axis=0)
+                if ext.max() <= max_ext:
+                    region, ok = np.union1d(cand, s), True
+        grown.append([region, [s], ok])
+        vox_sets.append(set(map(tuple, np.floor(pts[region] / g).astype(np.int64))))
+
+    # Merge fragments of the same object: they share voxels, or one sits above the other (their floor footprints
+    # overlap by >= merge_footprint of the smaller one). The second rule joins e.g. a chair's seat and base when the
+    # thin post between them is missing from the TSDF.
+    def footprint_overlap(a, b):
+        pa, pb = pts[a], pts[b]
+        lo = np.maximum(pa[:, [0, 2]].min(0), pb[:, [0, 2]].min(0))
+        hi = np.minimum(pa[:, [0, 2]].max(0), pb[:, [0, 2]].max(0))
+        inter = np.prod(np.clip(hi - lo, 0, None))
+        area = lambda p: np.prod(p[:, [0, 2]].max(0) - p[:, [0, 2]].min(0)) + 1e-9  # noqa: E731
+        return inter / min(area(pa), area(pb))
+
+    fp = cfg.get("merge_footprint", 0.5)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(grown)):
+            for j in range(i + 1, len(grown)):
+                if vox_sets[i] & vox_sets[j] or footprint_overlap(grown[i][0], grown[j][0]) >= fp:
+                    grown[i][0] = np.union1d(grown[i][0], grown[j][0])
+                    grown[i][1] += grown[j][1]
+                    grown[i][2] = grown[i][2] or grown[j][2]
+                    vox_sets[i] |= vox_sets[j]
+                    del grown[j], vox_sets[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return [tuple(x) for x in grown]
 
 
 def describe(pts, idx, kind):
