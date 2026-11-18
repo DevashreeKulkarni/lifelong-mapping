@@ -46,14 +46,32 @@ def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None):
     removed = changed_mask(f_r, o_r, cfg)
     added = changed_mask(f_q, o_q, cfg)
     t2 = time.time()
-    clusters = []
+    clusters, rejected = [], []
+    floor_y = floor_height(p_ref)  # both sessions are in the reference frame
+    prior = cfg.get("size_prior", False)
     for kind, pts, m in (("removed", p_ref, removed), ("added", p_qry, added)):
         sub = pts[m]
         full = np.nonzero(m)[0]
         seeds = [full[idx] for idx in cluster(sub, cfg)]  # changed-point clusters, as indices into pts
+        if prior:
+            # Object size prior: movable objects sit between min/max centre height above the floor and have a
+            # vertical size between min/max_vertical_extent. Rejects floor patches (flat, at floor level),
+            # door-sized panels and high glass (artefacts of real depth sensing).
+            kept = []
+            for s_ in seeds:
+                h = float(pts[s_, 1].mean() - floor_y)
+                v = float(np.ptp(pts[s_, 1]))
+                if (cfg["min_centre_height"] <= h <= cfg["max_centre_height"]
+                        and cfg["min_vertical_extent"] <= v <= cfg["max_vertical_extent"]):
+                    kept.append(s_)
+                else:
+                    r = describe(pts, s_, kind)
+                    r["centre_height"], r["vertical_extent"] = round(h, 3), round(v, 3)
+                    rejected.append(r)
+            seeds = kept
         if cfg.get("grow", False) and seeds:
             # removed objects are grown in the reference surface, added objects in the query surface
-            for region, parts, grew in grow_objects(pts, seeds, floor_height(pts), cfg):
+            for region, parts, grew in grow_objects(pts, seeds, floor_y, cfg):
                 c = describe(pts, region, kind)
                 c["fragments"] = len(parts)
                 c["changed_points"] = int(sum(len(p) for p in parts))
@@ -67,7 +85,7 @@ def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None):
     info = {"ref_points": len(p_ref), "query_points": len(p_qry), "ref_points_raw": n_ref_raw,
             "query_points_raw": n_qry_raw, "removed_points": int(removed.sum()),
             "added_points": int(added.sum()), "t_surface": t1 - t0, "t_visibility": t2 - t1,
-            "t_total": time.time() - t0}
+            "t_total": time.time() - t0, "floor_y": floor_y, "rejected_by_size_prior": rejected}
     return clusters, (p_ref, c_ref), (p_ref[removed], p_qry[added]), info
 
 
@@ -152,6 +170,9 @@ def main():
                     if c.get("grown") else "")
             print(f"  {c['type']:<8} {c['num_points']:6d} pts  size {c['largest_side']:.2f} m  "
                   f"centroid {np.round(c['centroid'], 2).tolist()}  -> {c['match'] or 'FALSE POSITIVE'}{grow}")
+        for r in info["rejected_by_size_prior"]:
+            print(f"  (rejected by size prior: {r['type']} {r['num_points']} pts, centre "
+                  f"{r['centre_height']:.2f} m above floor, {r['vertical_extent']:.2f} m tall)")
         for g in gts:
             print(f"  GT {g['type']:<8} {g['object']:<40} [{size_class(g)}]  "
                   f"{'found' if g['object'] not in m['missed'] else 'MISSED'}")

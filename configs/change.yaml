@@ -34,5 +34,13 @@ floor_cut: 0.05          # m: points this close to the floor are not grown into
 max_object_extent: 2.0   # m: if the grown region is bigger (leaked into a wall), keep the seed alone
 merge_footprint: 0.5     # merge same-type objects whose floor footprints overlap by this share (seat above base)
 
+# Object size prior: keep only detections shaped like movable objects (see docs). Rejects floor patches,
+# door-sized panels and high glass. Fitted on the RS1/RS2 pair; drops flat changes (mats) and objects > 1.9 m.
+size_prior: false
+min_centre_height: 0.10    # m above the floor
+max_centre_height: 1.80
+min_vertical_extent: 0.10  # m
+max_vertical_extent: 1.90
+
 # Scoring
 match_margin: 0.10       # m: centroid must lie inside the GT box grown by this
