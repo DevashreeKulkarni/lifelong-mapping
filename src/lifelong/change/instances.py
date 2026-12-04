@@ -74,22 +74,39 @@ def label_points(points: np.ndarray, session: str, every: int = 2, depth_toleran
     return dominant_instance(votes, mapping)
 
 
-def associate_moved(clusters: list[dict]) -> list[dict]:
-    """Replace same-instance removed+added pairs with one explicit moved detection."""
-    removed = {}
-    added = {}
+def associate_moved(clusters: list[dict], moved_candidates: list[str] | set[str] | None = None,
+                    min_displacement_m: float = 0.35) -> list[dict]:
+    """Pair removed+added clusters only when identity and motion evidence agree.
+
+    ``moved_candidates`` is the scene-graph outlier set when available. The
+    displacement check is retained as a second guard against false associations
+    caused by small visibility/segmentation differences on static objects.
+    """
+    removed: dict[str, list[dict]] = {}
+    added: dict[str, list[dict]] = {}
+    allowed = None if moved_candidates is None else set(moved_candidates)
     for c in clusters:
         obj = c.get("instance_object")
         groups = removed if c.get("type") == "removed" else added if c.get("type") == "added" else None
         if obj and groups is not None:
             groups.setdefault(obj, []).append(c)
-    paired = set(removed) & set(added)
-    pairs = {obj: (max(removed[obj], key=lambda c: c["num_points"]),
-                   max(added[obj], key=lambda c: c["num_points"])) for obj in paired}
-    consumed = {id(c) for pair in pairs.values() for c in pair}
+
+    pairs = {}
+    for obj in sorted(set(removed) & set(added)):
+        if allowed is not None and obj not in allowed:
+            continue
+        old = max(removed[obj], key=lambda c: c["num_points"])
+        new = max(added[obj], key=lambda c: c["num_points"])
+        old_center = np.asarray(old["centroid"], dtype=np.float64)
+        new_center = np.asarray(new["centroid"], dtype=np.float64)
+        displacement = float(np.linalg.norm(new_center - old_center))
+        if not np.isfinite(displacement) or displacement < min_displacement_m:
+            continue
+        pairs[obj] = (old, new, displacement)
+
+    consumed = {id(c) for old, new, _ in pairs.values() for c in (old, new)}
     out = [c for c in clusters if id(c) not in consumed]
-    for obj in sorted(paired):
-        old, new = pairs[obj]
+    for obj, (old, new, displacement) in pairs.items():
         out.append({
             "type": "moved", "instance_object": obj,
             "instance_id": new.get("instance_id"),
@@ -100,6 +117,7 @@ def associate_moved(clusters: list[dict]) -> list[dict]:
             "new_bbox_min": new["bbox_min"], "new_bbox_max": new["bbox_max"],
             "num_points": old["num_points"] + new["num_points"],
             "largest_side": max(old["largest_side"], new["largest_side"]),
+            "displacement_m": round(displacement, 4),
             "components": {"removed": old, "added": new},
         })
     return out

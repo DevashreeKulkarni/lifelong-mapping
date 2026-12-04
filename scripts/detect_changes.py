@@ -39,7 +39,7 @@ def parse_set(items):
 
 
 def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None,
-           query_transform=None, query_uncertainty=None):
+           query_transform=None, query_uncertainty=None, moved_candidates=None):
     t0 = time.time()
     p_ref, c_ref, n_ref_raw = confirmed_surface(ref, cfg, cache, ref_poses)
     p_qry, _, n_qry_raw = confirmed_surface(
@@ -99,7 +99,9 @@ def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None,
                                       cfg.get("instance_depth_tolerance", 0.05), transform))
                 clusters.append(c)
     if cfg.get("associate_moved", True):
-        clusters = associate_moved(clusters)
+        clusters = associate_moved(
+            clusters, moved_candidates=moved_candidates,
+            min_displacement_m=float(cfg.get("moved_min_displacement_m", 0.35)))
     info = {"ref_points": len(p_ref), "query_points": len(p_qry), "ref_points_raw": n_ref_raw,
             "query_points_raw": n_qry_raw, "removed_points": int(removed.sum()),
             "added_points": int(added.sum()), "t_surface": t1 - t0, "t_visibility": t2 - t1,
