@@ -25,6 +25,7 @@ from PIL import Image
 from scipy import ndimage
 
 from lifelong.common.session import load_poses
+from .uncertainty import adaptive_margins, load_pose_uncertainty
 
 # --------------------------------------------------------------------------- surfaces
 
@@ -40,7 +41,14 @@ def _sname(session):
     return f"{os.path.basename(os.path.normpath(full))}_{hashlib.md5(full.encode()).hexdigest()[:6]}"
 
 
-def surface_points(session: str, cfg: dict, cache_dir: str | None = None, poses_file: str | None = None):
+def _transform_points(pos: np.ndarray, transform: np.ndarray | None) -> np.ndarray:
+    if transform is None:
+        return pos
+    return pos @ transform[:3, :3].T + transform[:3, 3]
+
+
+def surface_points(session: str, cfg: dict, cache_dir: str | None = None,
+                   poses_file: str | None = None, pose_transform: np.ndarray | None = None):
     """(positions (N,3), colours (N,3) uint8) of the session's surface, from the TSDF or raw depth.
 
     poses_file: which pose file of the session to fuse with (default: poses.npy, else rtabmap_poses.npy).
@@ -51,7 +59,7 @@ def surface_points(session: str, cfg: dict, cache_dir: str | None = None, poses_
     path = os.path.join(cache_dir, f"surface_{name}_{key}.npz") if cache_dir else None
     if path and os.path.exists(path):
         z = np.load(path)
-        return z["pos"], z["col"]
+        return _transform_points(z["pos"], pose_transform), z["col"]
     if cfg["surface"] == "tsdf":
         from lifelong.mapping.tsdf import TSDFConfig, integrate_session
         tcfg = TSDFConfig(voxel_size=cfg["voxel_size"], depth_max=cfg["depth_max"],
@@ -76,7 +84,7 @@ def surface_points(session: str, cfg: dict, cache_dir: str | None = None, poses_
     if path:
         os.makedirs(cache_dir, exist_ok=True)
         np.savez_compressed(path, pos=pos, col=col)
-    return pos, col
+    return _transform_points(pos, pose_transform), col
 
 
 def _backproject_session(session, voxel, depth_max, every, poses_file=None, stride=2):
@@ -107,10 +115,17 @@ def _depth(session, i):
 # --------------------------------------------------------------------------- visibility test
 
 
-def visibility_votes(pts: np.ndarray, other: str, cfg: dict, poses_file: str | None = None):
+def visibility_votes(pts: np.ndarray, other: str, cfg: dict,
+                     poses_file: str | None = None,
+                     pose_transform: np.ndarray | None = None,
+                     pose_uncertainty: np.ndarray | None = None):
     """For each point, count frames of the `other` session that saw through it (free) or saw it (occupied)."""
     K = json.load(open(os.path.join(other, "intrinsics.json")))
     poses, valid = load_poses(other, poses_file)
+    if pose_transform is not None:
+        poses = np.einsum("ij,njk->nik", pose_transform, poses)
+    uncertainty = (load_pose_uncertainty(other, len(poses), cfg)
+                   if pose_uncertainty is None else np.asarray(pose_uncertainty))
     n = len(pts)
     free = np.zeros(n, np.int32)
     occ = np.zeros(n, np.int32)
@@ -135,8 +150,9 @@ def visibility_votes(pts: np.ndarray, other: str, cfg: dict, poses_file: str | N
         idx, u, v, zz = idx[inb], u[inb], v[inb], z[idx][inb]
         dn = d_near[v, u]
         dd = d[v, u]
-        f = (dn > 0.1) & (dn > zz + cfg["free_margin"])
-        o = (dd > 0.1) & (np.abs(dd - zz) < cfg["occ_tol"])
+        free_margin, occ_tol = adaptive_margins(zz, cfg, uncertainty[i])
+        f = (dn > 0.1) & (dn > zz + free_margin)
+        o = (dd > 0.1) & (np.abs(dd - zz) < occ_tol)
         free[idx[f]] += 1
         occ[idx[o]] += 1
     return free, occ
@@ -148,7 +164,10 @@ def changed_mask(free, occ, cfg):
     return (free >= cfg["min_free"]) & (ratio >= cfg["min_ratio"])
 
 
-def confirmed_surface(session: str, cfg: dict, cache_dir: str | None = None, poses_file: str | None = None):
+def confirmed_surface(session: str, cfg: dict, cache_dir: str | None = None,
+                      poses_file: str | None = None,
+                      pose_transform: np.ndarray | None = None,
+                      pose_uncertainty: np.ndarray | None = None):
     """Surface points that the session's own depth images confirm.
 
     TSDF zero crossings are not always on a real surface: thin structures (shelves, table tops, frames)
@@ -158,18 +177,22 @@ def confirmed_surface(session: str, cfg: dict, cache_dir: str | None = None, pos
     self_max_free_ratio of the frames that saw anything there.
     Returns (positions, colours, number of points before filtering).
     """
-    pos, col = surface_points(session, cfg, cache_dir, poses_file)
+    pos, col = surface_points(session, cfg, cache_dir, poses_file, pose_transform)
     if not cfg.get("self_filter", True):
         return pos, col, len(pos)
     name = _sname(session)
     key = (f"{cfg['surface']}_v{int(cfg['voxel_size'] * 1000)}mm_e{cfg['tsdf_every']}_vis{cfg['vis_every']}"
            f"_m{int(cfg['free_margin'] * 1000)}_o{int(cfg['occ_tol'] * 1000)}"
-           f"_s{cfg['self_min_occ']}_{int(cfg['self_max_free_ratio'] * 100)}_d{int(cfg['depth_max'] * 100)}{_pkey(poses_file)}")
-    path = os.path.join(cache_dir, f"confirmed_{name}_{key}.npy") if cache_dir else None
+           f"_s{cfg['self_min_occ']}_{int(cfg['self_max_free_ratio'] * 100)}"
+           f"_d{int(cfg['depth_max'] * 100)}{_pkey(poses_file)}")
+    # A custom per-frame uncertainty changes the self-consistency decision, so do not reuse an
+    # exact-pose mask. Surface extraction itself remains safely cached.
+    path = (os.path.join(cache_dir, f"confirmed_{name}_{key}.npy")
+            if cache_dir and pose_uncertainty is None else None)
     if path and os.path.exists(path):
         keep = np.load(path)
     else:
-        free, occ = visibility_votes(pos, session, cfg, poses_file)
+        free, occ = visibility_votes(pos, session, cfg, poses_file, pose_transform, pose_uncertainty)
         seen = free + occ
         ratio = np.divide(free, seen, out=np.ones(len(free)), where=seen > 0)
         keep = (occ >= cfg["self_min_occ"]) & (ratio < cfg["self_max_free_ratio"])
@@ -312,25 +335,45 @@ def describe(pts, idx, kind):
 
 
 def size_class(gt: dict) -> str:
-    side = max(np.array(gt["bbox_max"]) - np.array(gt["bbox_min"]))
+    lo = gt.get("old_bbox_min", gt["bbox_min"])
+    hi = gt.get("old_bbox_max", gt["bbox_max"])
+    side = max(np.array(hi) - np.array(lo))
     return "small" if side < 0.7 else ("medium" if side <= 1.2 else "large")
 
 
 def match(clusters: list[dict], gts: list[dict], margin: float = 0.10):
-    """A cluster is a true positive if its type matches and its centroid lies in a GT box grown by `margin`."""
+    """Assign detections to GT by instance identity first, then by geometry.
+
+    A moved detection must agree at both its old and new locations.  Legacy added/removed
+    detections retain the original centroid-in-expanded-box behaviour.
+    """
     for c in clusters:
         c["match"] = None
-        cen = np.array(c["centroid"])
         best = None
         for j, g in enumerate(gts):
             if g["type"] != c["type"]:
                 continue
-            lo = np.array(g["bbox_min"]) - margin
-            hi = np.array(g["bbox_max"]) + margin
-            if np.all(cen >= lo) and np.all(cen <= hi):
+            if c.get("instance_object") == g["object"]:
+                best = (-1.0, j)
+                break
+            if c["type"] == "moved":
+                old = np.asarray(c["old_centroid"])
+                new = np.asarray(c["new_centroid"])
+                old_lo = np.asarray(g["old_bbox_min"]) - margin
+                old_hi = np.asarray(g["old_bbox_max"]) + margin
+                new_lo = np.asarray(g["new_bbox_min"]) - margin
+                new_hi = np.asarray(g["new_bbox_max"]) + margin
+                inside = (np.all(old >= old_lo) and np.all(old <= old_hi)
+                          and np.all(new >= new_lo) and np.all(new <= new_hi))
+                dist = np.linalg.norm(old - (old_lo + old_hi) / 2) + np.linalg.norm(new - (new_lo + new_hi) / 2)
+            else:
+                cen = np.asarray(c["centroid"])
+                lo = np.asarray(g["bbox_min"]) - margin
+                hi = np.asarray(g["bbox_max"]) + margin
+                inside = np.all(cen >= lo) and np.all(cen <= hi)
                 dist = np.linalg.norm(cen - (lo + hi) / 2)
-                if best is None or dist < best[0]:
-                    best = (dist, j)
+            if inside and (best is None or dist < best[0]):
+                best = (dist, j)
         if best is not None:
             c["match"] = gts[best[1]]["object"]
     found = {c["match"] for c in clusters if c["match"]}

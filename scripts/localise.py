@@ -40,6 +40,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from lifelong.common.session import load_poses  # noqa: E402
 from lifelong.localisation.geometry import (  # noqa: E402
     K_matrix, depth_consistency, lift_keypoints, pnp, pose_error)
+from lifelong.change.uncertainty import proxy_from_localisation  # noqa: E402
 
 OUT = os.path.join("results", "localisation")
 CACHE = os.path.join("results", "localisation", "cache")
@@ -248,6 +249,9 @@ def main():
                        "ret_t_err": rt, "ret_r_err": rr,
                        "ret_success": bool(rt <= a.t_thr and rr <= a.r_thr),
                        "time_s": res["t_total"], "n_cands": res["n_cands"]}
+                uncertainty = proxy_from_localisation(res["inliers"], res["consistency"])
+                row["translation_sigma_m"] = uncertainty["translation_sigma_m"]
+                row["rotation_sigma_deg"] = uncertainty["rotation_sigma_deg"]
                 row["outcome"] = outcome(row)
                 rows.append(row)
                 cons = f"{res['consistency']:.2f}" if np.isfinite(res["consistency"]) else "  - "
@@ -261,6 +265,18 @@ def main():
             w = csv.DictWriter(f, fieldnames=list(rows[0].keys()))
             w.writeheader()
             w.writerows(rows)
+        # Keep uncertainty output separate and machine-readable.  Only the depth-verified variant is exported;
+        # unqueried frames intentionally remain absent rather than pretending to have a covariance.
+        uncertainty_frames = {
+            str(r["frame"]): {"translation_sigma_m": r["translation_sigma_m"],
+                              "rotation_sigma_deg": r["rotation_sigma_deg"],
+                              "accepted": r["outcome"] != "refused",
+                              "source": "inlier-depth-consistency proxy"}
+            for r in rows if r["method"] == "depth-check"
+        }
+        with open(os.path.join(OUT, f"{qname}_pose_uncertainty.json"), "w") as f:
+            json.dump({"frames": uncertainty_frames,
+                       "warning": "Heuristic proxy, not a calibrated pose covariance."}, f, indent=2)
 
     # failures to inspect: wrong poses first (worst error), then refusals
     failures.sort(key=lambda x: (x[4]["outcome"] != "wrong", -min(x[4]["t_err"], 1e3)))

@@ -15,6 +15,12 @@ occ_tol: 0.03            # m: |depth - point| below this counts as "still there"
 min_free: 3              # at least this many see-through frames
 min_ratio: 0.8           # and see-through in at least this share of frames that saw anything there
 
+# Pose uncertainty (optional). Exact Habitat poses use zero. Estimated sessions can provide an N x 2
+# pose_uncertainty.npy beside poses.npy: [translation sigma in metres, rotation sigma in degrees].
+pose_translation_sigma_m: 0.0
+pose_rotation_sigma_deg: 0.0
+uncertainty_sigma_scale: 2.0  # inflate geometric thresholds by this many position sigmas
+
 # Self-consistency filter on each session's TSDF surface (removes TSDF artefacts before comparing)
 self_filter: true
 self_min_occ: 2          # own session saw the point on a surface in at least this many frames
@@ -44,3 +50,10 @@ max_vertical_extent: 1.90
 
 # Scoring
 match_margin: 0.10       # m: centroid must lie inside the GT box grown by this
+
+# Optional object-level additions. Legacy sessions without instance images simply skip these.
+instance_label_every: 2
+instance_depth_tolerance: 0.05
+associate_moved: true
+stability_voxel: 0.05
+max_stability_to_change: 0.45

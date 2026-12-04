@@ -24,6 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from lifelong.change.detect import (  # noqa: E402
     changed_mask, cluster, confirmed_surface, describe, floor_height, grow_objects, metrics, size_class,
     visibility_votes)
+from lifelong.change.instances import associate_moved, label_points  # noqa: E402
+from lifelong.common.session import load_poses  # noqa: E402
 
 OUT = os.path.join("results", "change")
 
@@ -36,20 +38,30 @@ def parse_set(items):
     return out
 
 
-def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None):
+def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None,
+           query_transform=None, query_uncertainty=None):
     t0 = time.time()
     p_ref, c_ref, n_ref_raw = confirmed_surface(ref, cfg, cache, ref_poses)
-    p_qry, _, n_qry_raw = confirmed_surface(qry, cfg, cache, qry_poses)
+    p_qry, _, n_qry_raw = confirmed_surface(
+        qry, cfg, cache, qry_poses, query_transform, query_uncertainty)
     t1 = time.time()
-    f_r, o_r = visibility_votes(p_ref, qry, cfg, qry_poses)   # reference points seen through by the query -> removed
-    f_q, o_q = visibility_votes(p_qry, ref, cfg, ref_poses)   # query points seen through by the reference -> added
+    # Reference points seen through by the aligned query are removed; query points seen through by
+    # the reference are added.  Estimated query uncertainty expands the corresponding thresholds.
+    f_r, o_r = visibility_votes(
+        p_ref, qry, cfg, qry_poses, query_transform, query_uncertainty)
+    ref_pose_array, _ = load_poses(ref, ref_poses)
+    ref_uncertainty = np.zeros((len(ref_pose_array), 2), dtype=np.float64)
+    f_q, o_q = visibility_votes(
+        p_qry, ref, cfg, ref_poses, pose_uncertainty=ref_uncertainty)
     removed = changed_mask(f_r, o_r, cfg)
     added = changed_mask(f_q, o_q, cfg)
     t2 = time.time()
     clusters, rejected = [], []
     floor_y = floor_height(p_ref)  # both sessions are in the reference frame
     prior = cfg.get("size_prior", False)
-    for kind, pts, m in (("removed", p_ref, removed), ("added", p_qry, added)):
+    for kind, pts, m, source, transform in (
+            ("removed", p_ref, removed, ref, None),
+            ("added", p_qry, added, qry, query_transform)):
         sub = pts[m]
         full = np.nonzero(m)[0]
         seeds = [full[idx] for idx in cluster(sub, cfg)]  # changed-point clusters, as indices into pts
@@ -76,12 +88,18 @@ def detect(ref, qry, cfg, cache, ref_poses=None, qry_poses=None):
                 c["fragments"] = len(parts)
                 c["changed_points"] = int(sum(len(p) for p in parts))
                 c["grown"] = bool(grew)
+                c.update(label_points(pts[region], source, cfg.get("instance_label_every", 2),
+                                      cfg.get("instance_depth_tolerance", 0.05), transform))
                 clusters.append(c)
         else:
             for s in seeds:
                 c = describe(pts, s, kind)
                 c["fragments"], c["changed_points"], c["grown"] = 1, int(len(s)), False
+                c.update(label_points(pts[s], source, cfg.get("instance_label_every", 2),
+                                      cfg.get("instance_depth_tolerance", 0.05), transform))
                 clusters.append(c)
+    if cfg.get("associate_moved", True):
+        clusters = associate_moved(clusters)
     info = {"ref_points": len(p_ref), "query_points": len(p_qry), "ref_points_raw": n_ref_raw,
             "query_points_raw": n_qry_raw, "removed_points": int(removed.sum()),
             "added_points": int(added.sum()), "t_surface": t1 - t0, "t_visibility": t2 - t1,
@@ -107,15 +125,21 @@ def overlay(path, ref_map, changed, clusters, gts, title):
         if len(pts):
             ax.scatter(pts[:, 0], pts[:, 2], c=col, s=1.2, marker="s", linewidths=0)
     for g in gts:
-        col = "#30d158" if g["type"] == "added" else "#ff3b30"
-        lo, hi = g["bbox_min"], g["bbox_max"]
-        ax.add_patch(Rectangle((lo[0], lo[2]), hi[0] - lo[0], hi[2] - lo[2], fill=False, ec=col, lw=1.5, ls="--"))
-        ax.text(lo[0], lo[2] - 0.06, g["object"].replace("frl_apartment_", "").split("_:")[0],
-                color=col, fontsize=7)
+        boxes = ([(g["old_bbox_min"], g["old_bbox_max"], "#ff3b30"),
+                  (g["new_bbox_min"], g["new_bbox_max"], "#30d158")]
+                 if g["type"] == "moved" else
+                 [(g["bbox_min"], g["bbox_max"], "#30d158" if g["type"] == "added" else "#ff3b30")])
+        for lo, hi, col in boxes:
+            ax.add_patch(Rectangle((lo[0], lo[2]), hi[0] - lo[0], hi[2] - lo[2],
+                                   fill=False, ec=col, lw=1.5, ls="--"))
+            ax.text(lo[0], lo[2] - 0.06, g["object"].replace("frl_apartment_", "").split("_:")[0],
+                    color=col, fontsize=7)
     for c in clusters:
-        lo, hi = c["bbox_min"], c["bbox_max"]
         ec = "white" if c.get("match") else "#ffd60a"
-        ax.add_patch(Rectangle((lo[0], lo[2]), hi[0] - lo[0], hi[2] - lo[2], fill=False, ec=ec, lw=1.2))
+        boxes = ([(c["old_bbox_min"], c["old_bbox_max"]), (c["new_bbox_min"], c["new_bbox_max"])]
+                 if c["type"] == "moved" else [(c["bbox_min"], c["bbox_max"])])
+        for lo, hi in boxes:
+            ax.add_patch(Rectangle((lo[0], lo[2]), hi[0] - lo[0], hi[2] - lo[2], fill=False, ec=ec, lw=1.2))
     ax.set_aspect("equal")
     ax.invert_yaxis()
     ax.set_xlabel("x (m)")
@@ -167,9 +191,13 @@ def main():
               f"({info['t_total']:.0f}s)")
         for c in sorted(clusters, key=lambda c: -c["num_points"]):
             grow = (f"  [grown from {c['fragments']} fragment(s), {c['changed_points']} changed pts]"
-                    if c.get("grown") else "")
+                    if c.get("grown") and c["type"] != "moved" else "")
+            location = (f"{np.round(c['old_centroid'], 2).tolist()} -> "
+                        f"{np.round(c['new_centroid'], 2).tolist()}"
+                        if c["type"] == "moved" else str(np.round(c["centroid"], 2).tolist()))
+            label = c.get("instance_object") or "unlabelled"
             print(f"  {c['type']:<8} {c['num_points']:6d} pts  size {c['largest_side']:.2f} m  "
-                  f"centroid {np.round(c['centroid'], 2).tolist()}  -> {c['match'] or 'FALSE POSITIVE'}{grow}")
+                  f"location {location}  object={label} -> {c['match'] or 'FALSE POSITIVE'}{grow}")
         for r in info["rejected_by_size_prior"]:
             print(f"  (rejected by size prior: {r['type']} {r['num_points']} pts, centre "
                   f"{r['centre_height']:.2f} m above floor, {r['vertical_extent']:.2f} m tall)")
