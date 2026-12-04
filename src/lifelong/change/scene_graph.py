@@ -80,6 +80,12 @@ def save_scene_graph(graph: dict, path: str) -> None:
         json.dump(graph, f, indent=2)
 
 
+def _non_collinear(points: np.ndarray, eps: float = 1e-6) -> bool:
+    """Whether 3-D anchor points span at least a plane (the minimum for rigid rotation)."""
+    points = np.asarray(points, dtype=np.float64)
+    return len(points) >= 3 and np.linalg.matrix_rank(points - points.mean(axis=0), tol=eps) >= 2
+
+
 def _rigid_fit(query: np.ndarray, reference: np.ndarray) -> np.ndarray:
     """Least-squares transform mapping query points into the reference frame."""
     T = np.eye(4)
@@ -109,17 +115,27 @@ def match_scene_graphs(reference: dict, query: dict, inlier_threshold: float = 0
     ref = {n["object"]: np.asarray(n["centroid"], dtype=float) for n in reference["nodes"]}
     qry = {n["object"]: np.asarray(n["centroid"], dtype=float) for n in query["nodes"]}
     common = sorted(set(ref) & set(qry))
-    if not common:
-        return {"success": False, "reason": "no common object identities", "transform": np.eye(4).tolist(),
+    if len(common) < 3:
+        return {"success": False, "reason": "fewer than three common object identities",
+                "transform": np.eye(4).tolist(),
                 "inliers": [], "moved_candidates": [], "removed_candidates": sorted(set(ref)),
-                "added_candidates": sorted(set(qry))}
+                "added_candidates": sorted(set(qry)), "translation_sigma_m": float("inf"),
+                "rotation_sigma_deg": float("inf")}
     A = np.stack([qry[k] for k in common])
     B = np.stack([ref[k] for k in common])
+    if not _non_collinear(A) or not _non_collinear(B):
+        return {"success": False, "reason": "common anchors are collinear or geometrically degenerate",
+                "transform": np.eye(4).tolist(), "common_objects": common, "inliers": [],
+                "moved_candidates": [], "removed_candidates": sorted(set(ref) - set(qry)),
+                "added_candidates": sorted(set(qry) - set(ref)), "translation_sigma_m": float("inf"),
+                "rotation_sigma_deg": float("inf")}
     rng = np.random.default_rng(seed)
     best = None
-    sample_size = min(3, len(common))
-    for _ in range(1 if len(common) <= sample_size else iterations):
-        ids = np.arange(len(common)) if len(common) <= sample_size else rng.choice(len(common), sample_size, False)
+    sample_size = 3
+    for _ in range(iterations):
+        ids = rng.choice(len(common), sample_size, False)
+        if not _non_collinear(A[ids]) or not _non_collinear(B[ids]):
+            continue
         T = _rigid_fit(A[ids], B[ids])
         pred = A @ T[:3, :3].T + T[:3, 3]
         residual = np.linalg.norm(pred - B, axis=1)
@@ -127,18 +143,35 @@ def match_scene_graphs(reference: dict, query: dict, inlier_threshold: float = 0
         score = (int(inliers.sum()), -float(residual[inliers].mean()) if inliers.any() else -np.inf)
         if best is None or score > best[0]:
             best = (score, inliers)
+    if best is None or int(best[1].sum()) < 3:
+        return {"success": False, "reason": "RANSAC found fewer than three non-collinear anchors",
+                "transform": np.eye(4).tolist(), "common_objects": common, "inliers": [],
+                "moved_candidates": common, "removed_candidates": sorted(set(ref) - set(qry)),
+                "added_candidates": sorted(set(qry) - set(ref)), "translation_sigma_m": float("inf"),
+                "rotation_sigma_deg": float("inf")}
     inliers = best[1]
     T = _rigid_fit(A[inliers], B[inliers]) if inliers.any() else np.eye(4)
     pred = A @ T[:3, :3].T + T[:3, 3]
     residual = np.linalg.norm(pred - B, axis=1)
     inliers = residual <= inlier_threshold
-    rmse = float(np.sqrt(np.mean(residual[inliers] ** 2))) if inliers.any() else float("inf")
+    valid_inliers = inliers & (residual <= inlier_threshold)
+    if int(valid_inliers.sum()) < 3 or not _non_collinear(A[valid_inliers]) or not _non_collinear(B[valid_inliers]):
+        return {"success": False, "reason": "final consensus is geometrically underconstrained",
+                "transform": np.eye(4).tolist(), "common_objects": common, "inliers": [],
+                "moved_candidates": common, "removed_candidates": sorted(set(ref) - set(qry)),
+                "added_candidates": sorted(set(qry) - set(ref)), "translation_sigma_m": float("inf"),
+                "rotation_sigma_deg": float("inf")}
+    inliers = valid_inliers
+    rmse = float(np.sqrt(np.mean(residual[inliers] ** 2)))
+    baseline = float(np.sqrt(np.mean(np.sum((A[inliers] - A[inliers].mean(axis=0)) ** 2, axis=1))))
+    rotation_sigma = float(np.degrees(np.arctan2(rmse, max(baseline, 1e-3))))
     return {
-        "success": bool(inliers.sum() >= min(3, len(common))), "transform": T.round(8).tolist(),
+        "success": True, "transform": T.round(8).tolist(),
         "common_objects": common, "inliers": [k for k, ok in zip(common, inliers) if ok],
         "moved_candidates": [k for k, ok in zip(common, inliers) if not ok],
         "removed_candidates": sorted(set(ref) - set(qry)), "added_candidates": sorted(set(qry) - set(ref)),
         "residuals_m": {k: round(float(r), 5) for k, r in zip(common, residual)},
-        "translation_sigma_m": rmse,
-        "rotation_sigma_deg": float(np.degrees(np.arctan2(rmse, 1.0))) if np.isfinite(rmse) else float("inf"),
+        "alignment_rmse_m": rmse, "translation_sigma_m": rmse,
+        "rotation_sigma_deg": rotation_sigma,
+        "uncertainty_source": "alignment residual divided by anchor baseline; heuristic, not covariance",
     }
