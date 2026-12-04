@@ -104,12 +104,20 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
                 raise RuntimeError(f"No move destination at least {min_move_distance:.2f} m "
                                    f"from {obj.handle}")
 
+        # Static rigid objects ignore transform updates in Habitat.
+        # Temporarily switch to kinematic while applying the new transform.
+        obj.motion_type = MotionType.KINEMATIC
+
         if "yaw_deg" in spec:
             obj.rotation = mn.Quaternion.rotation(mn.Rad(np.deg2rad(spec["yaw_deg"])), mn.Vector3.y_axis())
         obj.translation = mn.Vector3(p[0], p[1], p[2])
         new_lo, _ = world_aabb(obj)
         obj.translation = obj.translation + mn.Vector3(0.0, floor_level - new_lo[1] + 0.005, 0.0)
         new_lo, new_hi = world_aabb(obj)
+
+        # Keep the moved object fixed for the recorded session.
+        obj.motion_type = MotionType.STATIC
+
         e = _entry(obj.handle, "moved", old_lo, old_hi)
         e.update({"old_bbox_min": e.pop("bbox_min"), "old_bbox_max": e.pop("bbox_max"),
                   "old_center": e.pop("center"),
