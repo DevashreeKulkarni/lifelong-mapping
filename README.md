@@ -6,6 +6,9 @@ A multi-session mapping pipeline: each new session relocalises in the previous m
 changed, and updates the map instead of rebuilding it. The mid submission runs entirely in the Habitat simulator
 (ReplicaCAD apartment `apt_0`); the final adds a real-world RealSense D455 experiment.
 
+The optional object-aware extension (instance IDs, explicit moved objects, graph alignment, pose uncertainty and
+a stability field) is tracked separately in `docs/object_pipeline_implementation.md`.
+
 ## Status (mid submission, simulation)
 
 | Part | What it does | Result | Docs |
