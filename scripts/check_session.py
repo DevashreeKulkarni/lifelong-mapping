@@ -82,6 +82,14 @@ def main():
     n_dep = len(os.listdir(os.path.join(s, "depth")))
     print(f"frames: rgb={n_rgb} depth={n_dep} poses={len(poses)}")
     ok &= n_rgb == n_dep == len(poses)
+    meta_path = os.path.join(s, "meta.json")
+    meta = json.load(open(meta_path)) if os.path.exists(meta_path) else {}
+    if meta.get("instance_ids"):
+        instance_dir = os.path.join(s, "instance")
+        n_instance = len(os.listdir(instance_dir)) if os.path.isdir(instance_dir) else 0
+        has_map = os.path.exists(os.path.join(s, "instance_map.json"))
+        print(f"instances: frames={n_instance} map={'yes' if has_map else 'MISSING'}")
+        ok &= n_instance == len(poses) and has_map
 
     d0 = np.asarray(Image.open(os.path.join(s, "depth", "000000.png")))
     print(f"depth dtype={d0.dtype}, frame0 range {d0[d0 > 0].min()}..{d0.max()} mm")
@@ -108,18 +116,22 @@ def main():
     pts = fused_cloud(s, K, poses)
     print(f"fused cloud: {len(pts)} points")
     for g in gt:
-        n = count_in_box(pts, g)
-        expect = "> 0" if g["type"] == "added" else "~0"
+        box = ({**g, "bbox_min": g["new_bbox_min"], "bbox_max": g["new_bbox_max"]}
+               if g["type"] == "moved" else g)
+        n = count_in_box(pts, box)
+        expect = "> 0" if g["type"] in ("added", "moved") else "~0"
         print(f"  {g['type']:<8} {g['object']:<40} points in box here: {n:6d} (expect {expect})")
-        if g["type"] == "added":
+        if g["type"] in ("added", "moved"):
             ok &= n > 50
     if a.ref:
         Kr, Pr, _ = load(a.ref)
         ref_pts = fused_cloud(a.ref, Kr, Pr)
         for g in gt:
-            if g["type"] == "removed":
-                n = count_in_box(ref_pts, g)
-                print(f"  removed  {g['object']:<40} points in box in ref: {n:6d} (expect > 0)")
+            if g["type"] in ("removed", "moved"):
+                box = ({**g, "bbox_min": g["old_bbox_min"], "bbox_max": g["old_bbox_max"]}
+                       if g["type"] == "moved" else g)
+                n = count_in_box(ref_pts, box)
+                print(f"  {g['type']:<8} {g['object']:<40} points in old box in ref: {n:6d} (expect > 0)")
                 ok &= n > 50
 
     try:

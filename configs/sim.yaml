@@ -9,6 +9,7 @@ camera:
   hfov_deg: 90
   cam_height_m: 1.2
   pitch_deg: -15            # tilted slightly down so floor-level objects are seen
+  record_instances: true    # record a per-pixel rigid-object ID image for object-level evaluation
 
 navmesh:
   agent_radius: 0.3         # keeps the camera away from walls and furniture

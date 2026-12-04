@@ -2,11 +2,13 @@
 
 changes = {
   "remove": ["frl_apartment_chair_01"],                # substrings of rigid object handles
+  "move": [{"object": "frl_apartment_chair_02",       # keep identity, change world position
+            "position": [x, z], "yaw_deg": 30}],
   "add": [{"template": "frl_apartment_beanbag",         # substring of an object template
            "position": [x, z],                          # optional, world metres; random free spot if omitted
            "yaw_deg": 30}],                             # optional
 }
-A moved object is a remove plus an add.
+A moved object keeps one object identity and records both its old and new bounding boxes.
 
 Ground-truth entries are in the Habitat world frame (y up), shared by every session.
 """
@@ -27,6 +29,14 @@ def _entry(name: str, kind: str, lo: np.ndarray, hi: np.ndarray, template: str |
     if template:
         e["template"] = template
     return e
+
+
+def _find_object(rom, key: str):
+    handles = rom.get_object_handles()
+    hits = [h for h in handles if h == key] or [h for h in handles if key in h]
+    if len(hits) != 1:
+        raise ValueError(f"object '{key}' matched {len(hits)} objects: {hits[:10]}")
+    return rom.get_object_by_handle(hits[0])
 
 
 def _find_template(otm, key: str) -> str:
@@ -54,13 +64,10 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
     gt: list[dict] = []
 
     for key in changes.get("remove") or []:
-        handles = rom.get_object_handles()
-        hits = [h for h in handles if h == key] or [h for h in handles if key in h]
-        if len(hits) != 1:
-            raise ValueError(f"remove '{key}' matched {len(hits)} objects: {hits[:10]}")
-        lo, hi = world_aabb(rom.get_object_by_handle(hits[0]))
-        gt.append(_entry(hits[0], "removed", lo, hi))
-        rom.remove_object_by_handle(hits[0])
+        obj = _find_object(rom, key)
+        lo, hi = world_aabb(obj)
+        gt.append(_entry(obj.handle, "removed", lo, hi))
+        rom.remove_object_by_handle(obj.handle)
 
     # With furniture in the navmesh, flat tops of tall furniture are also "navigable". Added objects must
     # stand on the floor, so estimate the floor height (most navigable area is floor) and reject other levels.
@@ -70,6 +77,40 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
     pf.seed(seed + 1000)  # restart the sequence so placements stay reproducible for a given seed
 
     placed: list[np.ndarray] = []
+
+    for spec in changes.get("move") or []:
+        obj = _find_object(rom, spec["object"])
+        old_lo, old_hi = world_aabb(obj)
+        if "position" in spec:
+            x, z = spec["position"]
+            p = np.asarray(pf.snap_point(np.array([x, floor_level, z], dtype=np.float32)), dtype=np.float64)
+            if not np.all(np.isfinite(p)) or abs(p[1] - floor_level) > 0.15:
+                raise ValueError(f"move position {spec['position']} is not on the floor navmesh")
+        else:
+            for _ in range(200):
+                p = np.asarray(pf.get_random_navigable_point(), dtype=np.float64)
+                if np.all(np.isfinite(p)) and abs(p[1] - floor_level) <= 0.15:
+                    break
+            else:
+                raise RuntimeError(f"No free move destination found for {obj.handle}")
+        if "yaw_deg" in spec:
+            obj.rotation = mn.Quaternion.rotation(mn.Rad(np.deg2rad(spec["yaw_deg"])), mn.Vector3.y_axis())
+        obj.translation = mn.Vector3(p[0], p[1], p[2])
+        new_lo, _ = world_aabb(obj)
+        obj.translation = obj.translation + mn.Vector3(0.0, floor_level - new_lo[1] + 0.005, 0.0)
+        new_lo, new_hi = world_aabb(obj)
+        e = _entry(obj.handle, "moved", old_lo, old_hi)
+        e.update({"old_bbox_min": e.pop("bbox_min"), "old_bbox_max": e.pop("bbox_max"),
+                  "old_center": e.pop("center"),
+                  "new_bbox_min": new_lo.round(4).tolist(), "new_bbox_max": new_hi.round(4).tolist(),
+                  "new_center": ((new_lo + new_hi) / 2).round(4).tolist()})
+        # Keep bbox_min/max as the union for generic size summaries and plotting.
+        e["bbox_min"] = np.minimum(old_lo, new_lo).round(4).tolist()
+        e["bbox_max"] = np.maximum(old_hi, new_hi).round(4).tolist()
+        gt.append(e)
+        placed.append(p)
+        print(f"[changes] moved {obj.handle} to x={p[0]:.2f} z={p[2]:.2f}")
+
     for spec in changes.get("add") or []:
         tmpl = _find_template(otm, spec["template"])
         obj = rom.add_object_by_template_handle(tmpl)

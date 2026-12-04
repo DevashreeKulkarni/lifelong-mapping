@@ -6,6 +6,7 @@
 
 Each session folder gets:
   rgb/000000.png, depth/000000.png (uint16 mm), poses.npy (N,4,4 camera-to-world, OpenCV/Open3D camera),
+  instance/000000.png (uint16 object IDs), instance_map.json,
   trajectory_tum.txt, intrinsics.json, gt_changes.json, meta.json, topdown.png
 """
 from __future__ import annotations
@@ -53,11 +54,15 @@ def topdown(sim, frames, gt, path, title):
     ax.plot(xy[:, 0], xy[:, 1], "-", color="tab:blue", lw=1)
     ax.plot(xy[0, 0], xy[0, 1], "o", color="black", ms=8, label="start")
     for g in gt:
-        c = "tab:green" if g["type"] == "added" else "tab:red"
-        bmin, bmax = g["bbox_min"], g["bbox_max"]
-        ax.add_patch(Rectangle((bmin[0], bmin[2]), bmax[0] - bmin[0], bmax[2] - bmin[2],
-                               fill=False, ec=c, lw=2))
-        ax.text(bmin[0], bmin[2], g["object"].split("_:")[0].replace("frl_apartment_", ""), color=c, fontsize=7)
+        boxes = ([(g["old_bbox_min"], g["old_bbox_max"], "tab:red"),
+                  (g["new_bbox_min"], g["new_bbox_max"], "tab:green")]
+                 if g["type"] == "moved" else
+                 [(g["bbox_min"], g["bbox_max"], "tab:green" if g["type"] == "added" else "tab:red")])
+        for bmin, bmax, colour in boxes:
+            ax.add_patch(Rectangle((bmin[0], bmin[2]), bmax[0] - bmin[0], bmax[2] - bmin[2],
+                                   fill=False, ec=colour, lw=2))
+            ax.text(bmin[0], bmin[2], g["object"].split("_:")[0].replace("frl_apartment_", ""),
+                    color=colour, fontsize=7)
     ax.set_xlabel("x (m)")
     ax.set_ylabel("z (m)")
     ax.set_aspect("equal")
@@ -94,12 +99,16 @@ def record(cfg, name, out_root, overwrite):
         shutil.rmtree(out)
     os.makedirs(os.path.join(out, "rgb"))
     os.makedirs(os.path.join(out, "depth"))
+    record_instances = bool(cfg["camera"].get("record_instances", True))
+    if record_instances:
+        os.makedirs(os.path.join(out, "instance"))
 
     t0 = time.time()
     sim = henv.make_sim(cfg)
     henv.set_all_static(sim)
     henv.recompute_navmesh(sim, cfg)  # navmesh with furniture, used to place added objects
     gt = apply_changes(sim, scfg.get("changes"), seed)
+    instance_map = henv.assign_instance_ids(sim) if record_instances else {}
     henv.recompute_navmesh(sim, cfg)
     frames = generate(sim.pathfinder, cfg["trajectory"], seed)
     print(f"[{name}] seed={seed} changes={len(gt)} frames={len(frames)}")
@@ -117,6 +126,10 @@ def record(cfg, name, out_root, overwrite):
         Image.fromarray(obs["color"][..., :3]).save(os.path.join(out, "rgb", f"{i:06d}.png"))
         d = np.clip(obs["depth"] * 1000.0, 0, 65535).astype(np.uint16)
         Image.fromarray(d).save(os.path.join(out, "depth", f"{i:06d}.png"))
+        if record_instances:
+            # uint16 preserves every assigned ID while remaining a portable lossless PNG.
+            inst = np.asarray(obs["instance"], dtype=np.uint16)
+            Image.fromarray(inst).save(os.path.join(out, "instance", f"{i:06d}.png"))
 
         ss = agent.get_state().sensor_states["color"]
         T = to_opencv_cam(habitat_c2w(ss.position, ss.rotation))
@@ -133,9 +146,13 @@ def record(cfg, name, out_root, overwrite):
         json.dump(henv.intrinsics(cfg), f, indent=2)
     with open(os.path.join(out, "gt_changes.json"), "w") as f:
         json.dump(gt, f, indent=2)
+    if record_instances:
+        with open(os.path.join(out, "instance_map.json"), "w") as f:
+            json.dump({str(k): v for k, v in instance_map.items()}, f, indent=2)
     with open(os.path.join(out, "meta.json"), "w") as f:
         json.dump({"session": name, "seed": seed, "scene": cfg["scene"], "scene_dataset": cfg["scene_dataset"],
                    "changes": scfg.get("changes") or {}, "num_frames": len(frames), "fps": FPS,
+                   "instance_ids": record_instances,
                    "camera": cfg["camera"], "world_frame": "habitat (y up)",
                    "camera_frame": "opencv (x right, y down, z forward)"}, f, indent=2)
     topdown(sim, frames, gt, os.path.join(out, "topdown.png"), name)

@@ -5,6 +5,8 @@ non-NVIDIA fix (gpu_device_id = -1) and the camera spec live in one place.
 """
 from __future__ import annotations
 
+import zlib
+
 import numpy as np
 import yaml
 import magnum as mn
@@ -32,8 +34,11 @@ def make_sim(cfg: dict) -> habitat_sim.Simulator:
     backend.gpu_device_id = int(cfg.get("gpu_device_id", -1))
 
     cam = cfg["camera"]
+    sensors = [("color", habitat_sim.SensorType.COLOR), ("depth", habitat_sim.SensorType.DEPTH)]
+    if cam.get("record_instances", True):
+        sensors.append(("instance", habitat_sim.SensorType.SEMANTIC))
     specs = []
-    for uuid, stype in (("color", habitat_sim.SensorType.COLOR), ("depth", habitat_sim.SensorType.DEPTH)):
+    for uuid, stype in sensors:
         s = habitat_sim.CameraSensorSpec()
         s.uuid = uuid
         s.sensor_type = stype
@@ -45,6 +50,36 @@ def make_sim(cfg: dict) -> habitat_sim.Simulator:
 
     agent_cfg = habitat_sim.agent.AgentConfiguration(sensor_specifications=specs)
     return habitat_sim.Simulator(habitat_sim.Configuration(backend, [agent_cfg]))
+
+
+def assign_instance_ids(sim: habitat_sim.Simulator) -> dict[int, dict]:
+    """Give every rigid object a deterministic semantic ID for the instance sensor.
+
+    ReplicaCAD rigid objects do not always expose useful, stable semantic IDs.  A CRC of the
+    object handle is stable across independently recorded sessions, while collision resolution
+    keeps the IDs unique inside one scene.  Static architectural pixels may have dataset IDs;
+    consumers deliberately ignore IDs absent from the returned mapping.
+    """
+    rom = sim.get_rigid_object_manager()
+    used: set[int] = set()
+    mapping: dict[int, dict] = {}
+    for handle in sorted(rom.get_object_handles()):
+        obj = rom.get_object_by_handle(handle)
+        # Keep IDs in the upper uint16 range so the semantic image is losslessly portable as PNG.
+        semantic_id = 32_768 + zlib.crc32(handle.encode("utf-8")) % 32_767
+        while semantic_id in used:
+            semantic_id += 1
+            if semantic_id > 65_534:
+                semantic_id = 32_768
+        used.add(semantic_id)
+        obj.semantic_id = int(semantic_id)
+        lo, hi = world_aabb(obj)
+        mapping[int(semantic_id)] = {
+            "object": handle,
+            "bbox_min": lo.round(4).tolist(),
+            "bbox_max": hi.round(4).tolist(),
+        }
+    return mapping
 
 
 def set_all_static(sim: habitat_sim.Simulator) -> None:
