@@ -68,12 +68,12 @@ This is a lightweight first scene graph, not a reproduction of Khronos, 3D VSG, 
 
 ## Feature 5 — Joint relocalisation and change detection
 
-**Status:** implemented; requires re-recorded instance sessions for end-to-end evaluation.
+**Status:** implemented; initial S1-to-S4 evaluation completed, with important detector limitations documented below.
 
 Run:
 
 ```bash
-.venv/bin/python scripts/run_joint_object_pipeline.py --ref S1 --query S2 S3
+.venv/bin/python scripts/run_joint_object_pipeline.py --ref S1 --query S4
 ```
 
 The script performs these labelled stages:
@@ -96,8 +96,8 @@ Outputs are separated under `results/joint_object/`:
 
 ```text
 graph_S1.json
-graph_S2.json
-stability_S1_S2.npz
+graph_S4.json
+stability_S1_S4.npz
 summary.json
 ```
 
@@ -121,12 +121,62 @@ PYTHONPATH=src .venv/bin/python -m unittest discover -s tests -v
 The tests cover instance voting, moved association, uncertainty margins, graph alignment with a moved
 outlier, stability persistence, stability-gated map updates and object-level moved precision/recall.
 
+## S1-to-S4 evaluation (December 2026)
+
+S1 was re-recorded with instance images, and S4 was recorded with a controlled
+move of `frl_apartment_chair_04_:0000`. Both sessions contain RGB, depth and
+instance data.
+
+Ground-truth movement:
+- The chair's recorded displacement is 4.463 m.
+- Its instance identity is preserved across S1 and S4.
+
+Object-graph result:
+- 112 common object identities were found.
+- 111 objects were used as alignment inliers.
+- The moved chair was correctly reported as a moved candidate.
+- Its graph-centroid displacement was 4.570 m.
+- The largest centroid displacement among the other common objects was 0.217 m.
+
+Geometric change-detection result:
+- 29 clusters were detected: 28 added and 1 moved.
+- Under the current object-level evaluation, true positives were 0 and
+  false positives were 29.
+- Precision and recall were both 0; F1 is undefined (stored as null).
+- The moved chair was missed as a moved detection. Although its new-position
+  cluster received the correct instance identity, it was classified as added.
+- The single moved detection was an incorrect plant association.
+
+Uncertainty and map-update caveats:
+- `results/localisation/S4_pose_uncertainty.json` was not present during this
+  run. The pipeline therefore used graph-derived uncertainty rather than
+  per-frame localisation uncertainty.
+- The pipeline produced a stability field and a persistent-surface candidate.
+  Their output counts are recorded in `results/joint_object/summary.json`,
+  but they have not been independently validated for geometric correctness.
+
+The graph result is promising evidence for detecting this controlled object
+move, but it is not evidence of independent cold-start relocalisation:
+the current graph construction/alignment path uses Habitat ground-truth
+camera poses. The geometric detector's S1-to-S4 result is currently
+unsuccessful and must not be presented as a successful object-level
+change-detection evaluation.
+
 ## Current evaluation boundary
 
-The existing `sessions/S1`, `S1b`, `S2` and `S3` folders contain RGB and depth but no recorded instance
-images. Therefore the code is implemented and unit-tested, but honest end-to-end object metrics require
-re-recording those sessions. The legacy RGB-D mapping, relocalisation and geometric change results remain
-available and are not overwritten.
+The original S1, S1b, S2 and S3 recordings predate instance-image recording.
+S1 has since been re-recorded with instance data, and S4 is a newly recorded
+controlled-move session. Do not assume the older S1b, S2 or S3 recordings
+contain instance images.
+
+The nine unit tests passed in the last recorded test run. Static compilation
+and whitespace checks also passed, including after the static-object movement
+fix. These checks do not establish successful end-to-end change detection.
+
+The legacy RGB-D mapping, relocalisation and geometric change results remain
+available and are not overwritten. Generated evaluation artifacts under
+`results/` are ignored by Git; this document should retain the reproducible
+summary of the current S1-to-S4 findings.
 
 ## Literature verification and safe claim
 

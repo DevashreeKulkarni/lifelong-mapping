@@ -43,3 +43,10 @@ sessions:
       add:
         - {template: frl_apartment_chair_01}                 # medium
         - {template: frl_apartment_table_04}                 # small side table
+
+  # Dedicated moved-object evaluation session
+  S4:
+    seed: 5
+    changes:
+      move:
+        - {object: frl_apartment_chair_04_:0000, min_distance_m: 1.0}

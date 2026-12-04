@@ -55,5 +55,13 @@ match_margin: 0.10       # m: centroid must lie inside the GT box grown by this
 instance_label_every: 2
 instance_depth_tolerance: 0.05
 associate_moved: true
+moved_min_displacement_m: 0.35  # minimum centroid displacement before pairing same-ID clusters as MOVED
 stability_voxel: 0.05
 max_stability_to_change: 0.45
+
+# Joint object-pipeline verification. These filters are applied after raw geometric
+# detections are recorded; raw detections remain available in summary.json for audit.
+filter_unlabelled_by_shape: true
+
+# Limit persistent-map changes to geometry inside graph-verified object detections.
+map_update_detection_margin_m: 0.05

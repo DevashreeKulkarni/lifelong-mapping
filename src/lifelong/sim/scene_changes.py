@@ -81,35 +81,55 @@ def apply_changes(sim, changes: dict | None, seed: int) -> list[dict]:
     for spec in changes.get("move") or []:
         obj = _find_object(rom, spec["object"])
         old_lo, old_hi = world_aabb(obj)
+        old_center = (old_lo + old_hi) / 2
+        min_move_distance = float(spec.get("min_distance_m", 0.0))
+
         if "position" in spec:
             x, z = spec["position"]
             p = np.asarray(pf.snap_point(np.array([x, floor_level, z], dtype=np.float32)), dtype=np.float64)
             if not np.all(np.isfinite(p)) or abs(p[1] - floor_level) > 0.15:
                 raise ValueError(f"move position {spec['position']} is not on the floor navmesh")
+            displacement = float(np.linalg.norm((p - old_center)[[0, 2]]))
+            if displacement < min_move_distance:
+                raise ValueError(f"move destination is only {displacement:.2f} m from {obj.handle}; "
+                                 f"expected at least {min_move_distance:.2f} m")
         else:
             for _ in range(200):
                 p = np.asarray(pf.get_random_navigable_point(), dtype=np.float64)
                 if np.all(np.isfinite(p)) and abs(p[1] - floor_level) <= 0.15:
-                    break
+                    displacement = float(np.linalg.norm((p - old_center)[[0, 2]]))
+                    if displacement >= min_move_distance:
+                        break
             else:
-                raise RuntimeError(f"No free move destination found for {obj.handle}")
+                raise RuntimeError(f"No move destination at least {min_move_distance:.2f} m "
+                                   f"from {obj.handle}")
+
+        # Static rigid objects ignore transform updates in Habitat.
+        # Temporarily switch to kinematic while applying the new transform.
+        obj.motion_type = MotionType.KINEMATIC
+
         if "yaw_deg" in spec:
             obj.rotation = mn.Quaternion.rotation(mn.Rad(np.deg2rad(spec["yaw_deg"])), mn.Vector3.y_axis())
         obj.translation = mn.Vector3(p[0], p[1], p[2])
         new_lo, _ = world_aabb(obj)
         obj.translation = obj.translation + mn.Vector3(0.0, floor_level - new_lo[1] + 0.005, 0.0)
         new_lo, new_hi = world_aabb(obj)
+
+        # Keep the moved object fixed for the recorded session.
+        obj.motion_type = MotionType.STATIC
+
         e = _entry(obj.handle, "moved", old_lo, old_hi)
         e.update({"old_bbox_min": e.pop("bbox_min"), "old_bbox_max": e.pop("bbox_max"),
                   "old_center": e.pop("center"),
                   "new_bbox_min": new_lo.round(4).tolist(), "new_bbox_max": new_hi.round(4).tolist(),
-                  "new_center": ((new_lo + new_hi) / 2).round(4).tolist()})
-        # Keep bbox_min/max as the union for generic size summaries and plotting.
+                  "new_center": ((new_lo + new_hi) / 2).round(4).tolist(),
+                  "translation_m": round(float(np.linalg.norm((new_lo + new_hi) / 2 - old_center)), 4)})
         e["bbox_min"] = np.minimum(old_lo, new_lo).round(4).tolist()
         e["bbox_max"] = np.maximum(old_hi, new_hi).round(4).tolist()
         gt.append(e)
         placed.append(p)
-        print(f"[changes] moved {obj.handle} to x={p[0]:.2f} z={p[2]:.2f}")
+        print(f"[changes] moved {obj.handle} by {e['translation_m']:.2f} m to "
+              f"x={p[0]:.2f} z={p[2]:.2f}")
 
     for spec in changes.get("add") or []:
         tmpl = _find_template(otm, spec["template"])

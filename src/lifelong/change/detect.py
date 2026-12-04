@@ -342,40 +342,54 @@ def size_class(gt: dict) -> str:
 
 
 def match(clusters: list[dict], gts: list[dict], margin: float = 0.10):
-    """Assign detections to GT by instance identity first, then by geometry.
+    """Perform geometry-gated, one-to-one assignment between detections and ground truth.
 
-    A moved detection must agree at both its old and new locations.  Legacy added/removed
-    detections retain the original centroid-in-expanded-box behaviour.
+    Instance identity is a tie-breaker, not a substitute for spatial validation. Moved detections
+    must agree with both the old and new ground-truth boxes. Hungarian assignment ensures that a
+    single GT object cannot make multiple detections count as true positives.
     """
+    from scipy.optimize import linear_sum_assignment
+
     for c in clusters:
         c["match"] = None
-        best = None
+    if not clusters or not gts:
+        return set()
+
+    # Invalid pairs remain prohibitively expensive and can never be assigned.
+    invalid = 1e12
+    costs = np.full((len(clusters), len(gts)), invalid, dtype=np.float64)
+    for i, c in enumerate(clusters):
         for j, g in enumerate(gts):
-            if g["type"] != c["type"]:
+            if g.get("type") != c.get("type"):
                 continue
-            if c.get("instance_object") == g["object"]:
-                best = (-1.0, j)
-                break
             if c["type"] == "moved":
-                old = np.asarray(c["old_centroid"])
-                new = np.asarray(c["new_centroid"])
-                old_lo = np.asarray(g["old_bbox_min"]) - margin
-                old_hi = np.asarray(g["old_bbox_max"]) + margin
-                new_lo = np.asarray(g["new_bbox_min"]) - margin
-                new_hi = np.asarray(g["new_bbox_max"]) + margin
-                inside = (np.all(old >= old_lo) and np.all(old <= old_hi)
-                          and np.all(new >= new_lo) and np.all(new <= new_hi))
-                dist = np.linalg.norm(old - (old_lo + old_hi) / 2) + np.linalg.norm(new - (new_lo + new_hi) / 2)
+                required = ("old_centroid", "new_centroid")
+                gt_required = ("old_bbox_min", "old_bbox_max", "new_bbox_min", "new_bbox_max")
+                if not all(k in c for k in required) or not all(k in g for k in gt_required):
+                    continue
+                old, new = np.asarray(c["old_centroid"]), np.asarray(c["new_centroid"])
+                old_lo, old_hi = np.asarray(g["old_bbox_min"]) - margin, np.asarray(g["old_bbox_max"]) + margin
+                new_lo, new_hi = np.asarray(g["new_bbox_min"]) - margin, np.asarray(g["new_bbox_max"]) + margin
+                valid = (np.all(old >= old_lo) and np.all(old <= old_hi)
+                         and np.all(new >= new_lo) and np.all(new <= new_hi))
+                distance = (np.linalg.norm(old - (old_lo + old_hi) / 2)
+                            + np.linalg.norm(new - (new_lo + new_hi) / 2))
             else:
-                cen = np.asarray(c["centroid"])
-                lo = np.asarray(g["bbox_min"]) - margin
-                hi = np.asarray(g["bbox_max"]) + margin
-                inside = np.all(cen >= lo) and np.all(cen <= hi)
-                dist = np.linalg.norm(cen - (lo + hi) / 2)
-            if inside and (best is None or dist < best[0]):
-                best = (dist, j)
-        if best is not None:
-            c["match"] = gts[best[1]]["object"]
+                if "centroid" not in c or not all(k in g for k in ("bbox_min", "bbox_max")):
+                    continue
+                centre = np.asarray(c["centroid"])
+                lo, hi = np.asarray(g["bbox_min"]) - margin, np.asarray(g["bbox_max"]) + margin
+                valid = np.all(centre >= lo) and np.all(centre <= hi)
+                distance = np.linalg.norm(centre - (lo + hi) / 2)
+            if valid:
+                # Small deterministic preference for the correct semantic identity, after geometry gates.
+                identity_bonus = 1e-6 if c.get("instance_object") == g.get("object") else 0.0
+                costs[i, j] = max(0.0, float(distance) - identity_bonus)
+
+    rows, cols = linear_sum_assignment(costs)
+    for i, j in zip(rows, cols):
+        if costs[i, j] < invalid:
+            clusters[i]["match"] = gts[j]["object"]
     found = {c["match"] for c in clusters if c["match"]}
     return found
 
@@ -392,7 +406,8 @@ def metrics(clusters, gts, margin=0.10):
         gs = [g for g in gts if size_class(g) == s]
         if gs:
             by_size[s] = (sum(g["object"] in found for g in gs), len(gs))
-    dup = tp_clusters - len(found)
+    # Extra detections carrying the identity of an already matched GT are duplicates and remain FPs.
+    dup = sum(1 for c in clusters if not c["match"] and c.get("instance_object") in found)
     return {"clusters": n_c, "true_pos_clusters": tp_clusters, "false_pos_clusters": n_c - tp_clusters,
             "duplicate_clusters": dup, "gt": len(gts), "gt_found": len(found),
             "precision": precision, "recall": recall, "f1": f1, "recall_by_size": by_size,
