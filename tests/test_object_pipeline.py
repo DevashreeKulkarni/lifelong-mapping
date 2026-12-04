@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import json
 
 import numpy as np
 from PIL import Image
@@ -10,8 +11,7 @@ from lifelong.change.instances import associate_moved, dominant_instance, label_
 from lifelong.change.map_update import selective_surface_update
 from lifelong.change.scene_graph import match_scene_graphs
 from lifelong.change.stability import StabilityField
-from lifelong.change.uncertainty import adaptive_margins
-
+from lifelong.change.uncertainty import adaptive_margins, load_pose_uncertainty
 
 class InstanceTests(unittest.TestCase):
     def test_dominant_instance_ignores_unknown_scene_ids(self):
@@ -60,6 +60,47 @@ class UncertaintyTests(unittest.TestCase):
         self.assertTrue(np.all(free > cfg["free_margin"]))
         self.assertTrue(np.all(occupied > cfg["occ_tol"]))
         self.assertGreater(free[1], free[0])
+    def test_pose_uncertainty_uses_fallback_for_refused_and_missing_frames(self):
+        with tempfile.TemporaryDirectory() as directory:
+            uncertainty_file = os.path.join(directory, "pose_uncertainty.json")
+
+            data = {
+                "frames": {
+                    "0": {
+                        "translation_sigma_m": 0.02,
+                        "rotation_sigma_deg": 1.0,
+                        "accepted": True,
+                    },
+                    "1": {
+                        "translation_sigma_m": 0.50,
+                        "rotation_sigma_deg": 20.0,
+                        "accepted": False,
+                    },
+                },
+                "warning": "Heuristic proxy, not a calibrated pose covariance.",
+            }
+
+            with open(uncertainty_file, "w") as f:
+                json.dump(data, f)
+
+            graph_translation_sigma = 0.10
+            graph_rotation_sigma = 5.0
+
+            cfg = {
+                "pose_uncertainty_file": uncertainty_file,
+                "pose_translation_sigma_m": graph_translation_sigma,
+                "pose_rotation_sigma_deg": graph_rotation_sigma,
+            }
+
+            got = load_pose_uncertainty("unused_session", 3, cfg)
+
+            expected = np.array([
+                [0.02, 1.0],  # Accepted frame: use localisation estimate.
+                [0.10, 5.0],  # Refused frame: retain graph fallback.
+                [0.10, 5.0],  # Missing frame: retain graph fallback.
+            ])
+
+            np.testing.assert_allclose(got, expected)
 
 
 class SceneGraphTests(unittest.TestCase):

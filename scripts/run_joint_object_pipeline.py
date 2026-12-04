@@ -23,6 +23,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(ROOT, "src"))
 sys.path.insert(0, os.path.join(ROOT, "scripts"))
 
+from lifelong.change.uncertainty import load_pose_uncertainty
 from detect_changes import detect  # noqa: E402
 from lifelong.change.detect import metrics  # noqa: E402
 from lifelong.change.map_update import selective_surface_update  # noqa: E402
@@ -73,11 +74,44 @@ def main():
 
         transform = np.asarray(alignment["transform"], dtype=np.float64)
         n_frames = len(np.load(os.path.join(query_session, "poses.npy")))
-        uncertainty = np.tile([alignment["translation_sigma_m"], alignment["rotation_sigma_deg"]],
-                              (n_frames, 1))
+
+        # Graph alignment provides a conservative fallback for every query frame.
+        graph_uncertainty = np.tile(
+            [alignment["translation_sigma_m"], alignment["rotation_sigma_deg"]],
+            (n_frames, 1),
+        )
+
+        # Load per-frame localisation proxies when localise.py has produced them.
+        # Missing frames retain the graph-level fallback.
+        localisation_file = os.path.join(
+            "results", "localisation", f"{query_name}_pose_uncertainty.json"
+        )
+        uncertainty_cfg = dict(cfg)
+        uncertainty_cfg["pose_uncertainty_file"] = localisation_file
+        uncertainty_cfg["pose_translation_sigma_m"] = alignment["translation_sigma_m"]
+        uncertainty_cfg["pose_rotation_sigma_deg"] = alignment["rotation_sigma_deg"]
+
+        localisation_uncertainty = load_pose_uncertainty(
+            query_session, n_frames, uncertainty_cfg
+        )
+
+        # Keep graph uncertainty as a floor; do not assume the two heuristic
+        # estimates are statistically independent or combine them as covariances.
+        uncertainty = np.maximum(localisation_uncertainty, graph_uncertainty)
+
+        localisation_frames = 0
+        if os.path.exists(localisation_file):
+            with open(localisation_file) as f:
+                localisation_data = json.load(f)
+            localisation_frames = sum(
+                1 for key, value in localisation_data.get("frames", {}).items()
+                if 0 <= int(key) < n_frames
+                and value.get("accepted", True)
+            )
         clusters, ref_map, changed, info = detect(
             ref_session, query_session, cfg, cache,
-            query_transform=transform, query_uncertainty=uncertainty)
+            query_transform=transform, query_uncertainty=uncertainty
+        )
         with open(os.path.join(query_session, "gt_changes.json")) as f:
             gt = json.load(f)
         score = metrics(clusters, gt, cfg["match_margin"])
@@ -104,9 +138,16 @@ def main():
         save_scene_graph(query_graph, os.path.join(a.out, f"graph_{query_name}.json"))
 
         item.update({"change_info": info, "metrics": score, "detections": clusters,
-                     "uncertainty": {"translation_sigma_m": alignment["translation_sigma_m"],
-                                     "rotation_sigma_deg": alignment["rotation_sigma_deg"],
-                                     "threshold_sigma_scale": cfg.get("uncertainty_sigma_scale", 2.0)},
+                     "uncertainty": {
+                        "translation_sigma_m": alignment["translation_sigma_m"],
+                        "rotation_sigma_deg": alignment["rotation_sigma_deg"],
+                        "threshold_sigma_scale": cfg.get("uncertainty_sigma_scale", 2.0),
+                        "localisation_file": localisation_file,
+                        "localisation_file_found": os.path.exists(localisation_file),
+                        "localisation_frames_available": localisation_frames,
+                        "total_query_frames": n_frames,
+                        "combination": "elementwise maximum of localisation proxy and graph uncertainty"
+                    },
                      "stability_field": stability_path,
                      "map_update": {**update_info, "path": updated_map_path}})
         summary[query_name] = item

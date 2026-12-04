@@ -14,8 +14,12 @@ def load_pose_uncertainty(session: str, n_frames: int, cfg: dict) -> np.ndarray:
     Exact-pose Habitat sessions default to zeros, preserving the original thresholds.
     """
     explicit = cfg.get("pose_uncertainty_file")
-    npy = explicit if explicit and explicit.endswith(".npy") else os.path.join(session, "pose_uncertainty.npy")
-    if os.path.exists(npy):
+    npy = (
+        explicit if explicit and explicit.endswith(".npy")
+        else None if explicit
+        else os.path.join(session, "pose_uncertainty.npy")
+    )
+    if npy and os.path.exists(npy):
         arr = np.asarray(np.load(npy), dtype=np.float64)
         if arr.shape != (n_frames, 2):
             raise ValueError(f"{npy} must have shape ({n_frames}, 2), got {arr.shape}")
@@ -29,7 +33,12 @@ def load_pose_uncertainty(session: str, n_frames: int, cfg: dict) -> np.ndarray:
         for key, value in data.get("frames", data).items():
             i = int(key)
             if 0 <= i < n_frames:
-                base[i] = [value["translation_sigma_m"], value["rotation_sigma_deg"]]
+                if isinstance(value, dict) and not value.get("accepted", True):
+                    continue
+                base[i] = [
+                    value["translation_sigma_m"],
+                    value["rotation_sigma_deg"],
+                ]
     return base
 
 
